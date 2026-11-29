@@ -11,7 +11,7 @@
   const PATTERNS = DATA.patterns;
 
   const STORE_KEY = 'harugyunhyung.state.v1';
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const NUTS = ['kcal', 'carb', 'protein', 'fat', 'sugar', 'sodium', 'fiber', 'calcium', 'iron', 'vitc'];
   const MEALS = [
     { key: 'breakfast', label: '아침', en: 'breakfast' },
@@ -33,6 +33,19 @@
   const GOAL_LABEL = { lose: '체지방 감량', gain: '근력 증가·린매스업', maintain: '체중 유지' };
   const RECIPE_TAGS = ['아침', '점심', '저녁', '간식', '간편식', '고단백', '저염', '저탄수', '고섬유', '채식'];
   const DEFAULT_TARGETS = { kcal: 1800, carb: 225, protein: 70, fat: 50, sugar: 45, sodium: 2000, fiber: 20, calcium: 700, iron: 12, vitc: 100 };
+  const WORKOUT_PRESETS = [
+    { name: '걷기', kind: 'cardio', met: 3.5 },
+    { name: '러닝', kind: 'cardio', met: 8.3 },
+    { name: '실내 자전거', kind: 'cardio', met: 6.8 },
+    { name: '수영', kind: 'cardio', met: 7.0 },
+    { name: '근력 운동(헬스)', kind: 'strength', met: 5.0 },
+    { name: '홈트', kind: 'strength', met: 5.5 },
+    { name: '필라테스', kind: 'flex', met: 3.0 },
+    { name: '요가', kind: 'flex', met: 2.5 },
+    { name: '스트레칭', kind: 'flex', met: 2.3 }
+  ];
+  const KIND_LABEL = { cardio: '유산소', strength: '근력', flex: '회복·요가' };
+  const INTENSITY = { light: { label: '가볍게', mult: 0.8 }, normal: { label: '보통', mult: 1 }, hard: { label: '격렬', mult: 1.2 } };
 
   /* ------------------------------------------------------------------ utils */
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -82,9 +95,10 @@
       inbody: [],
       weights: [],
       logs: {},
+      workouts: {},
       prefs: { likes: [], dislikes: [] },
       recipes: [],
-      settings: { sample: false, createdAt: new Date().toISOString() }
+      settings: { sample: false, veganDefault: false, createdAt: new Date().toISOString() }
     };
   }
 
@@ -104,6 +118,10 @@
       if (!Array.isArray(st.weights)) st.weights = [];
       if (!Array.isArray(st.recipes)) st.recipes = [];
       if (!st.logs || typeof st.logs !== 'object') st.logs = {};
+      if (!st.workouts || typeof st.workouts !== 'object') st.workouts = {};
+      Object.keys(st.workouts).forEach(k => {
+        if (!Array.isArray(st.workouts[k])) st.workouts[k] = [];
+      });
       ['likes', 'dislikes'].forEach(k => { if (!Array.isArray(st.prefs[k])) st.prefs[k] = []; });
       return st;
     } catch (e) {
@@ -134,6 +152,7 @@
     pattern: 'cut',
     showInbodyForm: false,
     recSwap: { protein: 0, balance: 0, light: 0 },
+    recVegan: !!(S.settings && S.settings.veganDefault),
     closedMeals: {}
   };
   let sheet = null;
@@ -170,7 +189,77 @@
   function dayHasData(date) {
     const log = getLog(date);
     if (log && MEALS.some(m => (log.meals[m.key] || []).length)) return true;
+    if ((S.workouts[date] || []).length) return true;
     return S.weights.some(w => w.date === date) || S.inbody.some(b => b.date === date);
+  }
+
+  /* ------------------------------------------------------------------ workouts */
+  function workoutList(date) {
+    const list = S.workouts && Array.isArray(S.workouts[date]) ? S.workouts[date] : [];
+    return list.slice();
+  }
+  function workoutTotals(date) {
+    const list = workoutList(date);
+    const sum = kind => list.filter(w => w.kind === kind).reduce((s, w) => s + (Number(w.minutes) || 0), 0);
+    return {
+      count: list.length,
+      minutes: list.reduce((s, w) => s + (Number(w.minutes) || 0), 0),
+      kcal: list.reduce((s, w) => s + (Number(w.kcal) || 0), 0),
+      cardio: sum('cardio'),
+      strength: sum('strength'),
+      flex: sum('flex')
+    };
+  }
+  function estBurn(met, minutes, intensity) {
+    const b = bodyLatest();
+    const kg = (b && Number(b.weightKg)) || 65;
+    const mult = (INTENSITY[intensity] || INTENSITY.normal).mult;
+    const out = (Number(met) || 3) * mult * 3.5 * kg / 200 * (Number(minutes) || 0);
+    return Math.max(0, Math.round(out));
+  }
+  function burnWeightNote() {
+    const b = bodyLatest();
+    return b && b.weightKg ? `체중 ${f1(b.weightKg)}kg 기준` : '체중 기록이 없어 65kg 기준';
+  }
+
+  function buildWorkoutFeedback(date) {
+    const list = workoutList(date);
+    const wt = workoutTotals(date);
+    const T = targets();
+    const tot = logTotals(getLog(date));
+    const eaten = tot.kcal > 0;
+    const lines = [];
+    if (!list.length) {
+      lines.push('오늘은 기록된 운동이 없어요. 회복일로 두어도 괜찮아요 — 10~15분 스트레칭만 해도 다음 날 몸이 가벼워져요.');
+      if (eaten && tot.kcal > T.kcal * 1.1) lines.push(`식사는 목표보다 ${fK(tot.kcal - T.kcal)}kcal 많았어요. 오늘 저녁 20분 걷기로 균형을 맞춰 볼 수 있어요.`);
+      if (eaten && tot.protein >= T.protein * 0.9) lines.push(`단백질 ${f1(tot.protein)}g을 채웠으니 근육 회복에는 충분한 날이에요.`);
+      return { empty: true, lines: lines.slice(0, 2), totals: wt };
+    }
+    if (wt.strength >= 15) {
+      if (eaten && tot.protein < T.protein * 0.8) {
+        lines.push(`근력 운동 <b>${wt.strength}분</b>을 했는데 단백질이 ${f1(tot.protein)}g으로 목표(${T.protein}g)의 ${r0(pct(tot.protein, T.protein))}%예요. 두부·달걀·닭가슴살로 <b>${f1(Math.max(0, T.protein - tot.protein))}g</b>을 더 채워 주세요.`);
+      } else if (eaten) {
+        lines.push(`근력 운동 <b>${wt.strength}분</b>에 단백질 ${f1(tot.protein)}g — 근육 회복에 필요한 양을 채웠어요.`);
+      } else {
+        lines.push(`근력 운동 <b>${wt.strength}분</b>을 기록했어요. 운동 뒤 한 끼에 단백질 20~30g을 챙기면 회복이 빨라져요.`);
+      }
+    }
+    if (wt.cardio >= 20) {
+      const water = Math.round((wt.cardio * 8) / 10) * 10;
+      lines.push(`유산소 <b>${wt.cardio}분</b>으로 약 ${fK(wt.kcal)}kcal를 썼어요. 물 <b>${Math.max(200, water)}ml</b>를 나눠 마시고, 땀을 많이 냈다면 나트륨도 조금 보충하세요.`);
+      if (eaten && tot.sodium >= T.sodium * 0.9) lines.push(`나트륨이 이미 ${fK(tot.sodium)}mg이라, 이온음료보다 물로 수분만 채우는 게 좋아요.`);
+    }
+    if (wt.flex >= 15 && wt.strength < 15 && wt.cardio < 20) {
+      lines.push(`요가·스트레칭 <b>${wt.flex}분</b> — 몸을 푸는 회복 운동이에요. 근력 운동을 더하는 날에는 이 루틴을 마무리로 쓰면 좋아요.`);
+    }
+    if (eaten && wt.kcal >= 200 && tot.kcal > T.kcal * 1.1) {
+      lines.push(`목표보다 ${fK(tot.kcal - T.kcal)}kcal 많이 먹었지만 운동으로 ${fK(wt.kcal)}kcal를 써서 실질 섭취는 약 ${fK(Math.max(0, tot.kcal - wt.kcal))}kcal예요.`);
+    }
+    if (eaten && wt.kcal >= 200 && tot.kcal > 0 && tot.kcal < T.kcal * 0.7) {
+      lines.push(`운동으로 ${fK(wt.kcal)}kcal를 썼는데 섭취는 목표의 ${r0(pct(tot.kcal, T.kcal))}%뿐이에요. 너무 적게 먹으면 회복이 느려지니 한 끼를 더 챙기세요.`);
+    }
+    if (!lines.length) lines.push(`오늘 총 <b>${wt.minutes}분</b> 운동했어요. 기분 좋은 흐름이에요.`);
+    return { empty: false, lines: lines.slice(0, 3), totals: wt };
   }
 
   /* ------------------------------------------------------------------ body & targets */
@@ -286,6 +375,256 @@
     return (overSodium || overSugar || lowProtein || kcalOff) ? 'warn' : 'good';
   }
 
+  /* ------------------------------------------------------------------ weekly summary */
+  const LOW_NUTS = ['protein', 'fiber', 'calcium', 'iron', 'vitc'];
+  const NUT_LABEL = { protein: '단백질', fiber: '식이섬유', calcium: '칼슘', iron: '철분', vitc: '비타민C' };
+  const NUT_UNIT = { protein: 'g', fiber: 'g', calcium: 'mg', iron: 'mg', vitc: 'mg' };
+
+  function weekStartOf(dateISO) {
+    const d = parseISO(dateISO || todayISO());
+    const off = (d.getDay() + 6) % 7; // 월요일 = 0
+    d.setDate(d.getDate() - off);
+    return isoOf(d);
+  }
+  function weekRangeLabel(startISO) {
+    const s = parseISO(startISO);
+    const e = parseISO(addDays(startISO, 6));
+    return `${s.getMonth() + 1}월 ${s.getDate()}일(${WEEK[s.getDay()]}) ~ ${e.getMonth() + 1}월 ${e.getDate()}일(${WEEK[e.getDay()]})`;
+  }
+  function weekOffsetLabel(startISO) {
+    const cur = weekStartOf(todayISO());
+    if (startISO === cur) return '이번 주';
+    const diff = Math.round((parseISO(cur) - parseISO(startISO)) / (7 * 86400000));
+    if (diff === 1) return '지난주';
+    if (diff === -1) return '다음 주';
+    return diff > 1 ? `${diff}주 전` : `${-diff}주 후`;
+  }
+  function weekBodyChange(start, end) {
+    const inWeek = p => p.date >= start && p.date <= end;
+    const usable = list => list.filter(p => p.w != null || p.m != null);
+    let pts = usable(trendPoints().filter(inWeek));
+    let scope = 'week';
+    if (pts.length < 2) {
+      // 주 안에 기록이 모자라면 앞뒤 3일까지 넓혀 '이 무렵'의 변화로 보여준다.
+      const from = addDays(start, -3), to = addDays(end, 3);
+      pts = usable(trendPoints().filter(p => p.date >= from && p.date <= to));
+      scope = 'near';
+    }
+    if (pts.length < 2) return null;
+    const first = pts[0], last = pts[pts.length - 1];
+    return {
+      scope, from: first.date, to: last.date,
+      w: first.w != null && last.w != null ? r1(last.w - first.w) : null,
+      m: first.m != null && last.m != null ? r1(last.m - first.m) : null,
+      wFrom: first.w, wTo: last.w, mFrom: first.m, mTo: last.m
+    };
+  }
+
+  function weekSummary(dayISO) {
+    const start = weekStartOf(dayISO);
+    const end = addDays(start, 6);
+    const T = targets();
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const date = addDays(start, i);
+      const log = getLog(date);
+      const mealCount = log ? MEALS.filter(m => (log.meals[m.key] || []).length).length : 0;
+      days.push({ date, mealCount, tot: logTotals(log) });
+    }
+    const logged = days.filter(d => d.mealCount > 0);
+    const avg = emptyNut();
+    if (logged.length) NUTS.forEach(k => { avg[k] = logged.reduce((s, d) => s + (d.tot[k] || 0), 0) / logged.length; });
+    const lows = LOW_NUTS
+      .map(k => ({
+        k, label: NUT_LABEL[k], unit: NUT_UNIT[k],
+        days: logged.filter(d => pct(d.tot[k], T[k]) < 60).length
+      }))
+      .filter(x => x.days > 0)
+      .sort((a, b) => b.days - a.days);
+    const ex = { days: 0, minutes: 0, kcal: 0, cardio: 0, strength: 0, flex: 0, strengthDays: 0, cardioDays: 0 };
+    days.forEach(d => {
+      const t = workoutTotals(d.date);
+      if (t.count) ex.days += 1;
+      ex.minutes += t.minutes; ex.kcal += t.kcal;
+      ex.cardio += t.cardio; ex.strength += t.strength; ex.flex += t.flex;
+      if (t.strength >= 15) ex.strengthDays += 1;
+      if (t.cardio >= 15) ex.cardioDays += 1;
+    });
+    return {
+      start, end, days, logged, avg, targets: T, lows, workout: ex,
+      body: weekBodyChange(start, end),
+      offsetLabel: weekOffsetLabel(start), rangeLabel: weekRangeLabel(start)
+    };
+  }
+
+  function weekWorkoutFeedback(ws) {
+    const ex = ws.workout;
+    const T = ws.targets;
+    if (!ex.days) return '이 주에는 운동 기록이 없어요. 다음 주는 10분 걷기를 두 번만 더해도 흐름이 달라져요.';
+    const bits = [];
+    if (ex.strengthDays < 2) bits.push(`근력 운동은 <b>${ex.strengthDays}일</b>뿐이에요. 주 2회 20분만 더하면 감량 중 근손실을 줄일 수 있어요.`);
+    else if (ws.logged.length && ws.avg.protein < T.protein * 0.8) bits.push(`근력 운동을 챙긴 주라 단백질을 하루 ${T.protein}g까지 올려 보세요 (이번 주 평균 ${f1(ws.avg.protein)}g).`);
+    if (ex.cardio >= 150) bits.push('유산소는 주 150분 권장량을 채웠어요.');
+    else if (ex.cardio >= 15) bits.push(`유산소는 권장 150분까지 <b>${150 - ex.cardio}분</b> 남았어요.`);
+    else if (!ex.cardio && ex.flex) bits.push('회복·요가 운동 위주였으니 다음 주에는 걷기나 근력 중 하나를 더해 보세요.');
+    if (!bits.length) bits.push('유산소와 근력이 고르게 섞인 좋은 주였어요. 같은 흐름을 이어 가 보세요.');
+    return bits.slice(0, 2).join(' ');
+  }
+
+  function weekFeedback(ws) {
+    const T = ws.targets;
+    const n = ws.logged.length;
+    if (!n) return { good: [], bad: [], direction: '', empty: true };
+    const a = ws.avg;
+    const cnt = fn => ws.logged.filter(d => fn(d.tot)).length;
+    const proteinOk = cnt(t => t.protein >= T.protein * 0.9);
+    const sodiumOk = cnt(t => t.sodium <= T.sodium);
+    const sugarOk = cnt(t => t.sugar <= T.sugar);
+    const kcalOk = cnt(t => Math.abs(t.kcal - T.kcal) <= T.kcal * 0.1);
+    const fiberOk = cnt(t => t.fiber >= T.fiber * 0.8);
+    const proteinLow = cnt(t => t.protein < T.protein * 0.7);
+    const sodiumOver = n - sodiumOk;
+    const sugarOver = n - sugarOk;
+    const kcalHigh = cnt(t => t.kcal > T.kcal * 1.1);
+    const kcalLow = cnt(t => t.kcal < T.kcal * 0.6);
+    const strong = Math.max(2, Math.ceil(n * 0.7)); // 뚜렷한 강점으로 볼 기준
+    const b = ws.body;
+    const avgOver = (key, limit) => {
+      const over = ws.logged.filter(d => d.tot[key] > limit);
+      return over.length ? over.reduce((s, d) => s + d.tot[key], 0) / over.length : 0;
+    };
+
+    const good = [];
+    if (proteinOk >= strong) good.push(`단백질 목표를 <b>${proteinOk}일</b> 채웠어요 (평균 <b>${f1(a.protein)}g</b> · 1일 목표 ${T.protein}g).`);
+    if (sodiumOk >= strong) good.push(`나트륨이 기준 이내였던 날이 <b>${sodiumOk}일</b>이에요 (평균 <b>${fK(a.sodium)}mg</b>).`);
+    if (sugarOk >= strong && n >= 2) good.push(`당류는 <b>${sugarOk}일</b> 기준(${T.sugar}g) 이내로 지켰어요 (평균 ${f1(a.sugar)}g).`);
+    if (kcalOk >= strong) good.push(`칼로리가 목표 ±10% 안에 든 날이 <b>${kcalOk}일</b>이에요 (평균 ${fK(a.kcal)}kcal).`);
+    if (fiberOk >= strong) good.push(`식이섬유를 충분히 먹은 날이 <b>${fiberOk}일</b> — 평균 ${f1(a.fiber)}g이에요.`);
+    if (b && b.w != null && b.w <= -0.2 && (b.m == null || b.m >= -0.1)) {
+      good.push(`체중이 <b>${Math.abs(b.w)}kg</b> 줄었어요${b.m != null ? ` (골격근 ${b.m > 0 ? '+' : ''}${b.m}kg)` : ''}. 감량 속도가 무리 없어요.`);
+    }
+    if (n >= 5 && good.length < 2) good.push(`7일 중 <b>${n}일</b> 기록 — 꾸준함이 이번 주 가장 큰 성과예요.`);
+    if (ws.workout.days >= 3) good.push(`운동을 <b>${ws.workout.days}일</b> 했어요 (총 ${fK(ws.workout.minutes)}분).`);
+    else if (ws.workout.cardio >= 150) good.push(`유산소 <b>${ws.workout.cardio}분</b> — 주 150분 권장량을 채웠어요.`);
+    if (!good.length) good.push(`${n}일치 기록이 쌓였어요. 같은 방식으로 이어 가면 주끼리 비교가 쉬워져요.`);
+
+    const bad = [];
+    if (sodiumOver >= 2) bad.push(`나트륨이 기준(${fK(T.sodium)}mg)을 넘은 날이 <b>${sodiumOver}일</b> — 그날 평균 <b>${fK(avgOver('sodium', T.sodium))}mg</b>이에요. 국물·소스·가공식품부터 줄여 보세요.`);
+    if (sugarOver >= 2) bad.push(`당류가 기준(${T.sugar}g)을 넘은 날이 <b>${sugarOver}일</b> — 그날 평균 ${f1(avgOver('sugar', T.sugar))}g이에요. 달린 음료·간식이 원인일 수 있어요.`);
+    if (proteinLow >= 2) bad.push(`단백질이 목표의 70%에 못 미친 날이 <b>${proteinLow}일</b>이에요 (평균 ${f1(a.protein)}g / 목표 ${T.protein}g).`);
+    if (kcalHigh >= 2) bad.push(`칼로리가 목표를 10% 넘긴 날이 <b>${kcalHigh}일</b>이에요 (평균 ${fK(a.kcal)}kcal / 목표 ${fK(T.kcal)}kcal).`);
+    if (kcalLow >= 2) bad.push(`칼로리가 목표의 60%도 되지 않은 날이 <b>${kcalLow}일</b>. 너무 적게 먹으면 근손실이 올 수 있어요.`);
+    if (ws.lows.length) {
+      const x = ws.lows[0];
+      const shown = x.unit === 'mg' ? fK(a[x.k]) : f1(a[x.k]);
+      const goal = x.unit === 'mg' ? fK(T[x.k]) : f1(T[x.k]);
+      bad.push(`${x.label}${josa(x.label, '이', '가')} <b>${x.days}일</b> 부족했어요 — 평균 ${shown}${x.unit} (목표 ${goal}${x.unit}).`);
+    }
+    if (b && b.w != null && b.w >= 0.4) bad.push(`${mdLabel(b.from)}~${mdLabel(b.to)} 사이 체중이 <b>+${b.w}kg</b> 늘었어요. 다음 주는 저녁 탄수화물 양을 확인해 보세요.`);
+    if (ws.workout.days >= 2 && !ws.workout.strengthDays) bad.push(`운동 ${ws.workout.days}일이 모두 유산소예요. 근력 운동을 주 2회 섞으면 근손실을 줄일 수 있어요.`);
+    if (7 - n >= 3) bad.push(`기록이 없는 날이 <b>${7 - n}일</b>이에요. 기록이 비면 그날의 다음 끼니 추천도 비어요.`);
+
+    let direction;
+    if (sodiumOver >= 2) direction = `국물과 소스를 반으로 줄여 나트륨을 하루 ${fK(T.sodium)}mg 아래로 맞춰 보세요.`;
+    else if (proteinLow >= 2) direction = `한 끼에 손바닥 크기 단백질(계란·두부·닭가슴살) 하나를 꼭 더해 목표 ${T.protein}g에 가깝게 채워 보세요.`;
+    else if (sugarOver >= 2) direction = `단 음료를 물·무가당 차로 바꿔 당류를 하루 ${T.sugar}g 안으로 줄여 보세요.`;
+    else if (kcalHigh >= 2) direction = `저녁 양을 반 공기 줄이고 채소로 채워 하루 ${fK(T.kcal)}kcal에 맞춰 보세요.`;
+    else if (kcalLow >= 2) direction = `너무 적게 먹은 날이 많았어요. 간식에 견과·요거트를 더해 ${fK(T.kcal)}kcal에 가깝게 채워 보세요.`;
+    else if (7 - n >= 3) direction = `먼저 7일을 채워 보세요. 저녁만이라도 매일 기록하면 다음 주 피드백이 훨씬 정확해져요.`;
+    else if (ws.lows.length && ws.lows[0].days >= 2) direction = `${ws.lows[0].label}${josa(ws.lows[0].label, '이', '가')} ${ws.lows[0].days}일 모자랐어요. 하루 한 번 ${ws.lows[0].label}${josa(ws.lows[0].label, '을', '를')} 챙기는 습관부터 만들어 보세요.`;
+    else direction = `지금 흐름이 좋아요. 같은 패턴으로 단백질과 나트륨만 지켜 보세요.`;
+
+    return { good: good.slice(0, 3), bad: bad.slice(0, 3), direction, empty: false };
+  }
+
+  function weekMetricCell(label, key, value, unit, target) {
+    const st = statusFor(key, value, target);
+    const cls = st.cls === 'ok' ? 'ok' : st.cls === 'warn' ? 'warn' : 'over';
+    const shown = unit === 'g' ? f1(value) : fK(value);
+    return `<div class="wk-m">
+      <span class="k">${label}</span>
+      <span class="v">${shown}<small>${unit}</small></span>
+      <span class="badge badge--${cls}">${st.badge} ${r0(st.p)}%</span>
+    </div>`;
+  }
+
+  function renderWeekPanel() {
+    const el = $('#cal-week');
+    if (!el) return;
+    const ws = weekSummary(ui.calSel);
+    const fb = weekFeedback(ws);
+    const T = ws.targets;
+    const isCur = ws.offsetLabel === '이번 주';
+    const nav = `<div class="wk-nav">
+        <button class="wk-arrow" type="button" data-act="week-prev" aria-label="지난주 보기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M14.5 5.5 8 12l6.5 6.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="wk-title"><b>${esc(ws.rangeLabel)}</b><span>${ws.logged.length ? `7일 중 ${ws.logged.length}일 기록` : '이 주 기록 없음'}</span></div>
+        <button class="wk-arrow" type="button" data-act="week-next" aria-label="다음 주 보기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M9.5 5.5 16 12l-6.5 6.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="wk-sub"><span class="wk-week-chip">${esc(ws.offsetLabel)}</span>${isCur ? '' : '<button class="wk-now" type="button" data-act="week-now">이번 주로</button>'}</div>`;
+
+    let body;
+    const ex = ws.workout;
+    const exHtml = `<div class="wk-ex">
+        <div class="wk-ex-head"><h4>이번 주 운동</h4><span>${ex.days ? `${ex.days}일 · ${fK(ex.minutes)}분` : '기록 없음'}</span></div>
+        ${ex.days ? `<div class="micro-chips">
+            <span class="micro"><b>운동</b> ${ex.days}일</span>
+            <span class="micro"><b>유산소</b> ${ex.cardio}분</span>
+            <span class="micro"><b>근력</b> ${ex.strength}분</span>
+            ${ex.flex ? `<span class="micro"><b>회복</b> ${ex.flex}분</span>` : ''}
+            <span class="micro is-good"><b>소모</b> 약 ${fK(ex.kcal)}kcal</span>
+          </div>` : ''}
+        <p class="wk-note">${weekWorkoutFeedback(ws)}</p>
+      </div>`;
+    if (fb.empty) {
+      const bodyNote = ws.body && (ws.body.w != null || ws.body.m != null)
+        ? `<p class="card-note">이 주의 체중 기록만으로는 ${ws.body.w != null ? `체중 ${ws.body.w > 0 ? '+' : ''}${ws.body.w}kg` : ''}${ws.body.w != null && ws.body.m != null ? ' · ' : ''}${ws.body.m != null ? `골격근 ${ws.body.m > 0 ? '+' : ''}${ws.body.m}kg` : ''} (${mdLabel(ws.body.from)} → ${mdLabel(ws.body.to)}) 변화가 보여요.</p>`
+        : '';
+      body = `<p class="empty" style="padding:16px 0 4px"><b>이 주에는 아직 식단 기록이 없어요</b>끼니를 하나라도 기록하면 평균 영양과 한 주 피드백을 계산해 드려요.</p>${bodyNote}${ex.days ? exHtml : ''}`;
+    } else {
+      const metrics = [
+        weekMetricCell('평균 칼로리', 'kcal', ws.avg.kcal, 'kcal', T.kcal),
+        weekMetricCell('평균 단백질', 'protein', ws.avg.protein, 'g', T.protein),
+        weekMetricCell('평균 탄수화물', 'carb', ws.avg.carb, 'g', T.carb),
+        weekMetricCell('평균 지방', 'fat', ws.avg.fat, 'g', T.fat),
+        weekMetricCell('평균 당류', 'sugar', ws.avg.sugar, 'g', T.sugar),
+        weekMetricCell('평균 나트륨', 'sodium', ws.avg.sodium, 'mg', T.sodium)
+      ].join('');
+      const b = ws.body;
+      const bodyRows = b && (b.w != null || b.m != null)
+        ? `<div class="wk-body">
+            ${b.w != null ? `<div class="wk-body-row"><span class="k">체중</span><span class="v">${f1(b.wFrom)} → ${f1(b.wTo)}kg <b class="${b.w > 0 ? 'up' : ''}">${b.w === 0 ? '변화 없음' : `${b.w > 0 ? '+' : ''}${b.w}kg`}</b></span></div>` : ''}
+            ${b.m != null ? `<div class="wk-body-row"><span class="k">골격근량</span><span class="v">${f1(b.mFrom)} → ${f1(b.mTo)}kg <b class="${b.m < 0 ? 'up' : ''}">${b.m === 0 ? '변화 없음' : `${b.m > 0 ? '+' : ''}${b.m}kg`}</b></span></div>` : ''}
+            <span class="wk-note">${mdLabel(b.from)} → ${mdLabel(b.to)}${b.scope === 'near' ? ' (이 무렵 기록 기준)' : ''}</span>
+          </div>`
+        : `<div class="wk-body"><span class="wk-note">체중·골격근량이 이 주에 2회 이상 기록되면 변화까지 같이 보여드려요.</span></div>`;
+      const lowsHtml = ws.lows.length
+        ? `<div class="wk-lows"><h4>자주 부족했던 영양소</h4><div class="micro-chips">
+            ${ws.lows.slice(0, 4).map(x => `<span class="micro is-low"><b>${x.label}</b> ${x.days}일 부족 · 평균 ${x.unit === 'mg' ? fK(ws.avg[x.k]) : f1(ws.avg[x.k])}${x.unit}</span>`).join('')}
+          </div></div>`
+        : `<div class="wk-lows"><h4>자주 부족했던 영양소</h4><p class="card-note" style="margin-top:0">기록한 날 모두 목표의 60% 이상을 채웠어요.</p></div>`;
+      body = `<div class="wk-grid">${metrics}</div>
+        <p class="card-note" style="margin-top:9px">기록한 ${ws.logged.length}일의 하루 평균이고, 목표는 하루 기준이에요 — ${fK(T.kcal)}kcal · 단백질 ${T.protein}g · 당류 ${T.sugar}g 이하 · 나트륨 ${fK(T.sodium)}mg 이하.</p>
+        ${bodyRows}
+        ${exHtml}
+        ${lowsHtml}
+        <div class="wk-fb">
+          <div class="fb-block fb-good">
+            <div class="fb-title"><span class="dot" style="background:#6B4AC6"></span>이번 주 잘한 점</div>
+            <ul class="fb-list">${fb.good.map(t => `<li><span class="mk">✓</span><span>${t}</span></li>`).join('')}</ul>
+          </div>
+          <div class="fb-block fb-bad">
+            <div class="fb-title"><span class="dot" style="background:#DE8069"></span>개선할 점</div>
+            ${fb.bad.length ? `<ul class="fb-list">${fb.bad.map(t => `<li><span class="mk">•</span><span>${t}</span></li>`).join('')}</ul>`
+              : '<ul class="fb-list"><li><span class="mk">•</span><span>눈에 띄는 과다·부족이 없었어요. 이 흐름을 다음 주에도 이어가면 좋겠어요.</span></li></ul>'}
+          </div>
+        </div>
+        <div class="wk-next"><div class="t">다음 주 한 줄 방향</div><p>${fb.direction}</p></div>`;
+    }
+
+    el.innerHTML = `<div class="section-head"><h2>한 주 총 피드백</h2><span class="hint">월요일–일요일</span></div>
+      <div class="card wk-card">${nav}${body}</div>`;
+  }
+
   /* ------------------------------------------------------------------ recommendations */
   function nextMeal(date) {
     const log = getLog(date);
@@ -316,6 +655,8 @@
     const tot = logTotals(log);
     const T = targets();
     const nm = nextMeal(date);
+    const vegan = !!ui.recVegan;
+    const pool0 = vegan ? PLATES.filter(p => p.vegan === true) : PLATES;
     const remaining = {};
     // 내일 아침 추천은 오늘 남은 양이 아니라 '하루 예산'을 기준으로 계산한다.
     NUTS.forEach(k => remaining[k] = nm.tomorrow ? (T[k] || 0) : (T[k] || 0) - (tot[k] || 0));
@@ -326,7 +667,7 @@
     const candidatesByStyle = {};
     const blockedNames = new Set();
     STYLE_ORDER.forEach(style => {
-      const cands = PLATES
+      const cands = pool0
         .filter(p => p.style === style)
         .filter(p => p.slots.includes(nm.slot) || p.slots.includes('간식') && nm.slot === '간식')
         .map(p => {
@@ -356,7 +697,7 @@
       if (pool.length && !list.length) chosen[style].blockedFallback = true;
     });
 
-    return { date, next: nm, remaining, totals: tot, targets: T, chosen, blocked: Array.from(blockedNames) };
+    return { date, next: nm, remaining, totals: tot, targets: T, chosen, blocked: Array.from(blockedNames), vegan };
   }
 
   function whyText(rec, style) {
@@ -653,6 +994,9 @@
     }).join('');
     $('#today-meals').innerHTML = mealsHtml;
 
+    /* workout */
+    renderWorkout();
+
     /* feedback */
     const fb = buildFeedback(date);
     $('#feedback-hint').textContent = fb.empty ? '' : `${MEALS.filter(m => mealItems(date, m.key).length).length}끼 기록 기준`;
@@ -750,7 +1094,7 @@
   function renderRecommendations() {
     const rec = buildRecommendations(ui.date);
     const hint = $('#rec-hint');
-    hint.textContent = `${rec.next.label} 추천`;
+    hint.textContent = `${rec.next.label} 추천${rec.vegan ? ' · 비건' : ''}`;
     const r = rec.remaining;
     const tm = rec.next.tomorrow;
     const pills = [
@@ -778,6 +1122,7 @@
         : '';
       return `<div class="rec">
         <div class="rec-head"><span class="rec-style rec-style--${STYLE[style].cls}">${STYLE[style].label}</span>
+          ${plate.vegan ? '<span class="rec-style rec-style--vegan">비건</span>' : ''}
           <span class="badge badge--soft">${rec.next.label}</span></div>
         <h4>${esc(plate.name)}</h4>
         <p class="why">${why}</p>
@@ -807,11 +1152,55 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 3.5c3.6 2 5.8 5 5.8 8.4A5.8 5.8 0 0 1 12 17.7a5.8 5.8 0 0 1-5.8-5.8C6.2 8.5 8.4 5.5 12 3.5Z" stroke="currentColor" stroke-width="1.6"/></svg>
           ${tm ? `내일 아침 · 하루 예산에서 고른 구성` : `${esc(rec.next.label)}에 맞춘 남은 영양`}
         </div>
+        <div class="rec-mode seg" role="tablist" aria-label="추천 방식">
+          <button type="button" role="tab" aria-selected="${!rec.vegan}" class="${!rec.vegan ? 'is-on' : ''}" data-act="rec-mode" data-mode="all">전체 추천</button>
+          <button type="button" role="tab" aria-selected="${rec.vegan}" class="${rec.vegan ? 'is-on' : ''}" data-act="rec-mode" data-mode="vegan">비건식 추천</button>
+        </div>
         <div class="rec-budget">${pills}</div>
+        ${rec.vegan ? '<p class="card-note" style="margin-top:9px">비건 구성만 골랐어요 — 고기·생선·달걀·유제품·꿀 없이 담았습니다.</p>' : ''}
         ${blockedNote}
       </div>
-      ${cards || '<div class="card"><p class="empty">추천할 구성이 없어요. 기피 음식을 조금 줄이면 선택지가 늘어나요.</p></div>'}
+      ${cards || `<div class="card"><p class="empty">${rec.vegan ? '이 끼니에 맞는 비건 구성이 없어요. ‘전체 추천’으로 바꾸면 선택지가 늘어나요.' : '추천할 구성이 없어요. 기피 음식을 조금 줄이면 선택지가 늘어나요.'}</p></div>`}
       <p class="card-note" style="padding:10px 4px 0">추천은 참고용이에요. 알레르기나 질환으로 피해야 하는 음식은 설정의 기피 음식에 적어 두면 추천에서 빠집니다.</p>`;
+  }
+
+  /* ------------------------------------------------------------------ render: workout */
+  function renderWorkout() {
+    const el = $('#today-workout');
+    if (!el) return;
+    const date = ui.date;
+    const list = workoutList(date);
+    const wt = workoutTotals(date);
+    const fb = buildWorkoutFeedback(date);
+    const hint = $('#workout-hint');
+    if (hint) hint.textContent = list.length ? `${wt.count}개 · ${wt.minutes}분` : '기록 없음';
+    const parts = [];
+    if (wt.cardio) parts.push(`유산소 ${wt.cardio}분`);
+    if (wt.strength) parts.push(`근력 ${wt.strength}분`);
+    if (wt.flex) parts.push(`회복 ${wt.flex}분`);
+    const rows = list.length
+      ? `<div class="meal-items" style="margin-top:12px">${list.map(w => `
+          <div class="food">
+            <span class="fname">${esc(w.name)}<em>${KIND_LABEL[w.kind] || ''} · ${(INTENSITY[w.intensity] || INTENSITY.normal).label} · ${w.minutes}분</em></span>
+            <span class="fkcal">${fK(w.kcal)}kcal</span>
+            <button class="del" type="button" data-act="workout-del" data-id="${w.id}" aria-label="${esc(w.name)} 삭제">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </div>`).join('')}</div>`
+      : '';
+    const summary = list.length
+      ? `<div class="ex-sum"><b>${wt.minutes}분</b><span>${parts.join(' · ') || '기록'}</span><em>약 ${fK(wt.kcal)}kcal 소모</em></div>`
+      : '<div class="ex-sum is-empty"><span>오늘 운동을 남기면 식사와 함께 균형을 봐 드려요.</span></div>';
+    el.innerHTML = `<div class="card">
+        <div class="ex-head">${summary}
+          <button class="btn btn--soft btn--sm" type="button" data-act="open-workout">+ 운동 추가</button>
+        </div>
+        ${rows}
+        <div class="fb-block fb-good ex-fb">
+          <div class="fb-title"><span class="dot" style="background:#6B4AC6"></span>운동 피드백</div>
+          <ul class="fb-list">${fb.lines.map(t => `<li><span class="mk">·</span><span>${t}</span></li>`).join('')}</ul>
+        </div>
+      </div>`;
   }
 
   /* ------------------------------------------------------------------ render: calendar */
@@ -844,13 +1233,23 @@
       const dots = [];
       if (mealCount) dots.push(`<i class="${bal === 'warn' ? 'dot-warn' : 'dot-good'}"></i>`);
       if (hasW) dots.push('<i class="dot-w"></i>');
+      const exCount = (S.workouts[c.date] || []).length;
+      if (exCount) dots.push('<i class="dot-ex"></i>');
       return `<button type="button" class="cal-cell ${c.out ? 'out' : ''} ${c.date === today ? 'is-today' : ''} ${c.date === ui.calSel ? 'is-sel' : ''}"
-        data-act="cal-select" data-date="${c.date}" aria-label="${mdLabel(c.date)}${mealCount ? `, ${mealCount}끼 기록` : ''}${hasW ? ', 체중 기록' : ''}" ${c.date === ui.calSel ? 'aria-current="date"' : ''}>
+        data-act="cal-select" data-date="${c.date}" aria-label="${mdLabel(c.date)}${mealCount ? `, ${mealCount}끼 기록` : ''}${hasW ? ', 체중 기록' : ''}${exCount ? `, 운동 ${exCount}개` : ''}" ${c.date === ui.calSel ? 'aria-current="date"' : ''}>
         <span class="d">${c.day}</span>
         <span class="dots">${dots.join('')}</span>
       </button>`;
     }).join('');
+    renderWeekPanel();
     renderCalDay();
+  }
+
+  function shiftWeek(n) {
+    ui.calSel = addDays(ui.calSel, n);
+    const d = parseISO(ui.calSel);
+    ui.calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+    renderCalendar();
   }
 
   function renderCalDay() {
@@ -861,6 +1260,8 @@
     const meals = MEALS.filter(m => mealItems(date, m.key).length);
     const w = S.weights.filter(x => x.date === date)[0] || S.inbody.filter(x => x.date === date)[0];
     const fb = buildFeedback(date);
+    const wlist = workoutList(date);
+    const wt = workoutTotals(date);
     const barPct = clamp(pct(tot.kcal, T.kcal), 0, 100);
     $('#cal-day-wrap').innerHTML = `
       <div class="section-head" style="padding:0 20px"><h2>${mdWeek(date)}</h2>
@@ -879,11 +1280,12 @@
             ${meals.map(m => `<div class="food"><span class="fname">${m.label}<em>${mealItems(date, m.key).map(i => esc(i.name)).join(', ')}</em></span><span class="fkcal">${fK(nutOfItems(mealItems(date, m.key)).kcal)}kcal</span></div>`).join('')}
           </div>
           ${w && w.weightKg ? `<div class="food" style="border-top:1px solid var(--line-soft)"><span class="fname">체중·근력 기록</span><span class="fkcal">${f1(w.weightKg)}kg${w.muscleKg ? ` · ${f1(w.muscleKg)}kg` : ''}</span></div>` : ''}
+          ${wlist.length ? `<div class="food" style="border-top:1px solid var(--line-soft)"><span class="fname">운동<em>${esc(wlist.map(x => x.name).join(', '))}</em></span><span class="fkcal">${wt.minutes}분 · ${fK(wt.kcal)}kcal</span></div>` : ''}
           ${fb.good.length || fb.bad.length ? `<div class="fb-block fb-good" style="margin-top:12px">
             <div class="fb-title"><span class="dot" style="background:#6B4AC6"></span>이 날의 피드백</div>
             <ul class="fb-list">${fb.good.slice(0, 2).concat(fb.bad.slice(0, 2)).map(t => `<li><span class="mk">·</span><span>${t}</span></li>`).join('')}</ul>
           </div>` : ''}
-        ` : `<p class="empty" style="padding:10px 0 14px"><b>이 날은 기록이 없어요</b>${w && w.weightKg ? `체중 ${f1(w.weightKg)}kg 기록이 있어요.` : '식단을 기록하면 균형을 보여드려요.'}</p>`}
+        ` : `<p class="empty" style="padding:10px 0 14px"><b>이 날은 기록이 없어요</b>${w && w.weightKg ? `체중 ${f1(w.weightKg)}kg 기록이 있어요.` : (wlist.length ? `운동 ${wt.minutes}분 기록이 있어요.` : '식단을 기록하면 균형을 보여드려요.')}</p>`}
         <button class="btn btn--soft btn--block" type="button" data-act="go-day" data-date="${date}" style="margin-top:10px">${meals.length ? '이 날 식단 보기·수정' : '이 날 식단 기록하기'}</button>
       </div>`;
   }
@@ -1188,6 +1590,18 @@
       </div>
 
       <div class="set-block">
+        <h3><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M12 3.5c3.6 2 5.8 5 5.8 8.4A5.8 5.8 0 0 1 12 17.7a5.8 5.8 0 0 1-5.8-5.8C6.2 8.5 8.4 5.5 12 3.5Z" stroke="currentColor" stroke-width="1.6"/></svg>추천 방식</h3>
+        <p class="desc">비건 추천 모드를 켜 두면 다음 끼니 추천이 항상 100% 식물성(고기·생선·달걀·유제품·꿀 없음) 구성으로 나옵니다. 칼로리·단백질·나트륨 여유와 기피·선호 음식은 그대로 지킵니다.</p>
+        <div class="data-row">
+          <div class="t"><b>기본 비건 추천 모드</b><span>${S.settings.veganDefault ? '켜짐 · 추천이 비건식으로 시작해요' : '꺼짐 · 일반 추천으로 시작해요'}</span></div>
+          <button class="btn btn--sm ${S.settings.veganDefault ? 'btn--primary' : 'btn--soft'}" type="button" data-act="vegan-default">${S.settings.veganDefault ? '켜짐' : '꺼짐'}</button>
+        </div>
+        <div class="data-row">
+          <div class="t"><b>비건 음식·구성</b><span>비건 음식 ${FOODS.filter(f => f.vegan).length}개 · 비건 구성 ${PLATES.filter(p => p.vegan).length}개를 준비해 두었어요.</span></div>
+        </div>
+      </div>
+
+      <div class="set-block">
         <h3><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M4 7.5C4 6.1 5.1 5 6.5 5h11C18.9 5 20 6.1 20 7.5v9c0 1.4-1.1 2.5-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z" stroke="currentColor" stroke-width="1.6"/><path d="M4 10h16" stroke="currentColor" stroke-width="1.6"/></svg>데이터 백업 · 복원</h3>
         <p class="desc">기록은 이 브라우저의 저장소에만 있어요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 JSON으로 백업해 두세요.</p>
         <div style="margin-top:8px">
@@ -1281,6 +1695,7 @@
     if (sheet.type === 'food') html = sheetFood();
     else if (sheet.type === 'inbody') html = sheetInbody();
     else if (sheet.type === 'weight') html = sheetWeight();
+    else if (sheet.type === 'workout') html = sheetWorkout();
     else if (sheet.type === 'recipe') html = sheetRecipe();
     else if (sheet.type === 'mealpick') html = sheetMealPick();
     else if (sheet.type === 'pref') html = sheetPref();
@@ -1478,6 +1893,58 @@
         <button class="btn btn--primary" type="button" data-act="weight-save">기록 저장</button></div>`);
   }
 
+  /* ---------------- workout sheet ---------------- */
+  function openWorkoutSheet() {
+    const p = WORKOUT_PRESETS[0];
+    openSheet('workout', {
+      date: ui.date, preset: 0, name: p.name, kind: p.kind, met: p.met,
+      minutes: 30, intensity: 'normal'
+    });
+  }
+  function readWorkoutForm() {
+    if (!sheet || sheet.type !== 'workout') return;
+    const n = $('#wk-name');
+    if (n) sheet.name = n.value.trim();
+    const m = $('#wk-minutes');
+    if (m && String(m.value).trim() !== '') sheet.minutes = clamp(Math.round(Number(m.value) || 0), 0, 600);
+  }
+  function sheetWorkout() {
+    const s = sheet;
+    const kcal = estBurn(s.met, s.minutes, s.intensity);
+    const dayLabel = ui.date === todayISO() ? '오늘' : mdLabel(ui.date);
+    return sheetHTML('운동 기록',
+      `<div class="chips inset" style="flex-wrap:wrap;overflow:visible">
+        ${WORKOUT_PRESETS.map((p, i) => `<button class="chip ${s.preset === i ? 'is-on' : ''}" type="button" data-act="wk-preset" data-i="${i}">${esc(p.name)}</button>`).join('')}
+      </div>
+      <label class="field" style="margin-top:13px"><span class="lb">운동 이름</span>
+        <input class="input" id="wk-name" type="text" maxlength="30" value="${esc(s.name)}" placeholder="예: 동네 한 바퀴 걷기"></label>
+      <div class="field" style="margin-top:12px"><span class="lb">운동 시간</span>
+        <div class="portion-row">
+          <div class="stepper">
+            <button type="button" data-act="wk-min" data-d="-5" aria-label="5분 줄이기">−</button>
+            <span class="v">${s.minutes}분</span>
+            <button type="button" data-act="wk-min" data-d="5" aria-label="5분 늘리기">+</button>
+          </div>
+          <div class="quick">${[10, 20, 30, 45, 60].map(m => `<button type="button" class="${s.minutes === m ? 'is-on' : ''}" data-act="wk-min-set" data-m="${m}">${m}분</button>`).join('')}</div>
+        </div>
+        <label class="field" style="margin-top:10px"><span class="lb">직접 입력 (분)</span>
+          <input class="input" id="wk-minutes" type="number" inputmode="numeric" min="1" max="600" step="5" value="${s.minutes}"></label>
+      </div>
+      <div class="field" style="margin-top:12px"><span class="lb">강도</span>
+        <div class="seg" style="max-width:270px">
+          ${Object.keys(INTENSITY).map(k => `<button type="button" data-act="wk-intensity" data-i="${k}" class="${s.intensity === k ? 'is-on' : ''}">${INTENSITY[k].label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="added-preview" style="margin-top:14px">
+        <span>종류 <b>${KIND_LABEL[s.kind] || '유산소'}</b></span>
+        <span>예상 소모 <b>${fK(kcal)}kcal</b></span>
+        <span>${esc(dayLabel)} 기록</span>
+      </div>
+      <p class="sheet-note">소모 칼로리는 운동별 METs로 계산한 추정치예요(${esc(burnWeightNote())}). 실제 소모량은 컨디션·기온에 따라 달라져요.</p>`,
+      `<div class="btn-row"><button class="btn" type="button" data-act="sheet-close">취소</button>
+        <button class="btn btn--primary" type="button" data-act="workout-save">기록 저장</button></div>`);
+  }
+
   /* ---------------- recipe sheet ---------------- */
   function openRecipeSheet(edit) {
     const r = edit || {};
@@ -1614,6 +2081,45 @@
         break;
       }
       case 'open-weight': openWeightSheet(); break;
+      case 'open-workout': openWorkoutSheet(); break;
+      case 'wk-preset': {
+        readWorkoutForm();
+        const p = WORKOUT_PRESETS[Number(d.i)];
+        if (p) { sheet.preset = Number(d.i); sheet.name = p.name; sheet.kind = p.kind; sheet.met = p.met; }
+        renderSheet();
+        break;
+      }
+      case 'wk-min': {
+        readWorkoutForm();
+        sheet.minutes = clamp(Math.round(Number(sheet.minutes) || 0) + Number(d.d), 5, 600);
+        renderSheet();
+        break;
+      }
+      case 'wk-min-set': {
+        readWorkoutForm();
+        sheet.minutes = Number(d.m) || 30;
+        renderSheet();
+        break;
+      }
+      case 'wk-intensity': {
+        readWorkoutForm();
+        sheet.intensity = d.i;
+        renderSheet();
+        break;
+      }
+      case 'workout-save': saveWorkout(); break;
+      case 'workout-del': {
+        const w = workoutList(ui.date).filter(x => x.id === d.id)[0];
+        openConfirm({
+          title: '운동 기록 삭제', danger: true, okLabel: '삭제',
+          message: w ? `${esc(w.name)} ${w.minutes}분 기록을 지울까요?` : '이 운동 기록을 지울까요?',
+          onOk: () => {
+            S.workouts[ui.date] = workoutList(ui.date).filter(x => x.id !== d.id);
+            save(); renderAll(); toast('운동 기록을 지웠어요');
+          }
+        });
+        break;
+      }
       case 'open-inbody': openInbodySheet(null); break;
       case 'inbody-edit': {
         const rec = S.inbody.find(x => x.id === d.id);
@@ -1660,6 +2166,22 @@
         toast(`${c.plate.name}${josa(c.plate.name, '을', '를')} ${rec.next.tomorrow ? '내일 ' : ''}${MEAL_LABEL[key]}에 기록했어요`);
         break;
       }
+      case 'rec-mode': {
+        ui.recVegan = d.mode === 'vegan';
+        ui.recSwap = { protein: 0, balance: 0, light: 0 };
+        renderRecommendations();
+        toast(ui.recVegan ? '비건 구성만 골라 보여드릴게요' : '전체 추천으로 돌아왔어요');
+        break;
+      }
+      case 'vegan-default': {
+        S.settings.veganDefault = !S.settings.veganDefault;
+        ui.recVegan = !!S.settings.veganDefault;
+        save();
+        renderSettings();
+        renderRecommendations();
+        toast(S.settings.veganDefault ? '기본 비건 추천 모드를 켰어요' : '기본 비건 추천 모드를 껐어요');
+        break;
+      }
       case 'rec-swap': {
         ui.recSwap[d.style] = (ui.recSwap[d.style] || 0) + 1;
         renderRecommendations();
@@ -1695,6 +2217,15 @@
         addItems(ui.date, key, rows);
         renderAll();
         toast(`${d.slot} 식단을 기록했어요`);
+        break;
+      }
+      case 'week-prev': shiftWeek(-7); break;
+      case 'week-next': shiftWeek(7); break;
+      case 'week-now': {
+        ui.calSel = todayISO();
+        const d = parseISO(ui.calSel);
+        ui.calMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+        renderCalendar();
         break;
       }
       case 'cal-prev': ui.calMonth = new Date(ui.calMonth.getFullYear(), ui.calMonth.getMonth() - 1, 1); renderCalendar(); break;
@@ -1899,6 +2430,27 @@
     renderAll();
     toast('인바디 기록을 저장했어요');
   }
+  function saveWorkout() {
+    readWorkoutForm();
+    const name = String(sheet.name || '').trim();
+    const minutes = Math.round(Number(sheet.minutes) || 0);
+    if (!name) { toast('운동 이름을 적어 주세요'); const el = $('#wk-name'); if (el) el.focus(); return; }
+    if (!(minutes > 0)) { toast('운동 시간을 확인해 주세요'); const el = $('#wk-minutes'); if (el) el.focus(); return; }
+    const date = sheet.date || ui.date;
+    const rec = {
+      id: uid(), name,
+      kind: sheet.kind || 'cardio',
+      minutes,
+      intensity: sheet.intensity || 'normal',
+      kcal: estBurn(sheet.met, minutes, sheet.intensity),
+      createdAt: new Date().toISOString()
+    };
+    S.workouts[date] = (S.workouts[date] || []).concat([rec]);
+    save(true);
+    closeSheet();
+    renderAll();
+    toast(`${name} ${minutes}분을 기록했어요 · 약 ${fK(rec.kcal)}kcal`);
+  }
   function saveWeight() {
     const date = $('#w-date').value || todayISO();
     const weight = Number($('#w-weight').value);
@@ -1996,6 +2548,19 @@
     }
     st.weights = st.weights.filter(w => w.date !== t);
     st.weights.push({ id: uid(), date: t, weightKg: 62.4, muscleKg: 24.9 });
+    st.workouts = {};
+    [
+      { d: 1, name: '러닝', kind: 'cardio', minutes: 30, intensity: 'normal', kcal: 275 },
+      { d: 2, name: '근력 운동(헬스)', kind: 'strength', minutes: 45, intensity: 'normal', kcal: 250 },
+      { d: 3, name: '요가', kind: 'flex', minutes: 30, intensity: 'light', kcal: 70 },
+      { d: 5, name: '걷기', kind: 'cardio', minutes: 50, intensity: 'normal', kcal: 190 },
+      { d: 8, name: '근력 운동(헬스)', kind: 'strength', minutes: 40, intensity: 'hard', kcal: 290 }
+    ].forEach(x => {
+      st.workouts[addDays(t, -x.d)] = [{
+        id: uid(), name: x.name, kind: x.kind, minutes: x.minutes,
+        intensity: x.intensity, kcal: x.kcal, createdAt: new Date().toISOString()
+      }];
+    });
 
     const logSeed = [
       { d: 0, meals: {
@@ -2156,6 +2721,9 @@
     state: () => S,
     targets,
     totals: (d) => logTotals(getLog(d || ui.date)),
+    workouts: (d) => workoutTotals(d || ui.date),
+    week: (d) => weekSummary(d || ui.calSel),
+    rec: () => buildRecommendations(ui.date),
     selectDate: d => { ui.date = d; renderToday(); },
     view: v => applyView(v)
   };

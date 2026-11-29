@@ -394,8 +394,59 @@
     F('gopchang', '곱창구이', '외식', '150g', 480, 8, 26, 40, 2, 900, 0.5, 40, 2.6, 2,
       ['곱창', '막창'], ['고지방']),
     F('pumpkin-porridge', '단호박죽', '외식', '1그릇(400g)', 230, 48, 5, 2.5, 18, 300, 1.8, 40, 1.0, 10,
-      ['단호박죽', '죽'], ['당류주의'])
+      ['단호박죽', '죽'], ['당류주의']),
+
+    /* ---------------- 비건 (고기·생선·달걀·유제품·꿀 없이) ---------------- */
+    F('lentil-curry', '렌틸콩 커리', '비건', '1인분(250g)', 320, 38, 16, 11, 6, 620, 9.0, 90, 5.2, 12,
+      ['렌틸', '렌틸콩', '커리', '비건'], ['비건', '고단백', '고섬유']),
+    F('chickpea-salad', '병아리콩 샐러드', '비건', '1볼(200g)', 280, 33, 12, 10, 4, 380, 8.0, 70, 3.4, 18,
+      ['병아리콩', '이집트콩', '샐러드', '비건'], ['비건', '고섬유']),
+    F('tofu-steak', '두부 스테이크', '비건', '1접시(200g)', 260, 10, 20, 16, 3, 420, 2.5, 260, 3.0, 4,
+      ['두부스테이크', '두부', '비건'], ['비건', '고단백', '칼슘']),
+    F('yubu-coin', '유부초밥(비건)', '비건', '6개(180g)', 380, 52, 13, 12, 9, 700, 2.0, 80, 2.2, 2,
+      ['유부초밥', '유부', '비건'], ['비건', '나트륨주의']),
+    F('mushroom-stir', '들깨 버섯볶음', '비건', '150g', 190, 10, 8, 13, 3, 330, 4.0, 60, 2.6, 6,
+      ['버섯', '들깨', '비건'], ['비건', '고섬유']),
+    F('perilla-noodles', '들깨 버섯 국수', '비건', '1그릇(500g)', 520, 78, 17, 15, 5, 780, 6.0, 120, 3.4, 10,
+      ['들깨국수', '국수', '비건'], ['비건', '고섬유']),
+    F('oatmeal-soy', '두유 오트밀', '비건', '1그릇(350g)', 310, 44, 12, 9, 8, 120, 6.5, 220, 2.8, 2,
+      ['오트밀', '귀리죽', '두유', '비건'], ['비건', '고섬유', '칼슘']),
+    F('kongbulgogi', '콩불고기(비건)', '비건', '180g', 300, 22, 22, 14, 9, 850, 5.0, 140, 4.4, 6,
+      ['콩불고기', '콩고기', '비건'], ['비건', '고단백', '나트륨주의']),
+    F('edamame', '삶은 에다마메', '비건', '1컵(150g)', 190, 14, 17, 8, 3, 120, 8.0, 100, 3.4, 12,
+      ['에다마메', '풋콩', '비건'], ['비건', '고단백', '고섬유']),
+    F('avocado-rice-bowl', '아보카도 현미 볼', '비건', '1그릇(400g)', 520, 62, 13, 24, 6, 420, 10.0, 80, 2.6, 14,
+      ['아보카도', '현미', '비건'], ['비건', '고섬유']),
+    F('curry-tofu', '두부 커리', '비건', '1그릇(300g)', 340, 26, 18, 18, 7, 700, 5.0, 240, 3.6, 8,
+      ['두부카레', '두부 커리', '비건'], ['비건', '고단백', '칼슘']),
+    F('seaweed-soup-vegan', '미역국(채수)', '비건', '1그릇(300g)', 70, 8, 3, 2.5, 1, 620, 2.0, 60, 1.2, 3,
+      ['미역국', '채수', '비건'], ['비건']),
+    F('vegan-bibimbap', '비건 비빔밥', '비건', '1그릇(450g)', 560, 84, 18, 15, 8, 900, 7.0, 200, 3.8, 24,
+      ['비빔밥', '비건', '채소'], ['비건', '고섬유', '나트륨주의']),
+    F('tempeh-bowl', '템페 현미 볼', '비건', '1그릇(400g)', 540, 58, 24, 21, 5, 480, 8.0, 120, 4.0, 10,
+      ['템페', '템페현미', '비건'], ['비건', '고단백', '고섬유'])
   ];
+
+  /* 100% 비건(고기·생선·달걀·유제품·꿀 없음)으로 확인된 음식 id.
+     여기 없는 음식은 비건 추천에서 절대 쓰이지 않습니다. */
+  const veganFoodIds = [
+    'white-rice', 'brown-rice', 'mixed-grain-rice', 'barley-rice', 'oat-rice', 'bean-rice',
+    'veg-porridge',
+    'tofu', 'tofu-pan', 'tofu-braised',
+    'avocado', 'tomato', 'cherry-tomato', 'cucumber', 'lettuce', 'perilla-leaf', 'broccoli',
+    'bean-sprout-namul', 'spinach-namul', 'fern-namul', 'roasted-veg', 'salad-mix',
+    'pumpkin-steam', 'sweet-potato', 'boiled-potato', 'lotus-braised', 'potato-braised',
+    'seaweed-salad',
+    'apple', 'banana', 'tangerine', 'strawberry', 'blueberry', 'grape', 'watermelon',
+    'kiwi', 'orange', 'pineapple', 'peach', 'plum', 'raisin', 'chestnut',
+    'americano', 'soy-milk', 'zero-cola', 'orange-juice', 'cola',
+    'nuts', 'almond', 'walnut', 'chapsal-tteok', 'injeolmi', 'misutgaru', 'konjac-jelly',
+    'lentil-curry', 'chickpea-salad', 'tofu-steak', 'yubu-coin', 'mushroom-stir',
+    'perilla-noodles', 'oatmeal-soy', 'kongbulgogi', 'edamame', 'avocado-rice-bowl',
+    'curry-tofu', 'seaweed-soup-vegan', 'vegan-bibimbap', 'tempeh-bowl'
+  ];
+  const VEGAN = new Set(veganFoodIds);
+  foods.forEach(f => { f.vegan = VEGAN.has(f.id); });
 
   /* 식단 구성안: 추천 카드와 권장 식단표에 쓰는 조합.
      items 의 p 는 1인분 대비 배수(portion). */
@@ -482,7 +533,60 @@
       tip: '부드럽게 넘기면서 단백질을 더했어요.' },
     { id: 'pl7', name: '통밀 토스트와 두유', style: 'light', slots: ['아침', '점심', '간식'],
       items: [{ id: 'bread-whole', p: 1.5 }, { id: 'soy-milk', p: 1 }, { id: 'egg-boiled', p: 1 }],
-      tip: '가볍지만 탄수화물과 단백질이 함께 있는 구성이에요.' }
+      tip: '가볍지만 탄수화물과 단백질이 함께 있는 구성이에요.' },
+
+    /* 비건 구성: 고기·생선·달걀·유제품·꿀 없이 100% 식물성 재료만 담았습니다. */
+    { id: 'vp1', name: '렌틸콩 커리와 현미밥', style: 'protein', slots: ['점심', '저녁'],
+      items: [{ id: 'lentil-curry', p: 1 }, { id: 'brown-rice', p: 0.8 }, { id: 'broccoli', p: 1 }],
+      vegan: true, tip: '콩단백질과 현미로 채워 포만감이 오래가는 비건 한 끼예요.' },
+    { id: 'vp2', name: '두부 스테이크와 병아리콩 샐러드', style: 'protein', slots: ['점심', '저녁'],
+      items: [{ id: 'tofu-steak', p: 1 }, { id: 'chickpea-salad', p: 1 }, { id: 'roasted-veg', p: 1 }],
+      vegan: true, tip: '두부와 병아리콩으로 단백질을 두 갈래로 채운 구성이에요.' },
+    { id: 'vp3', name: '두유 오트밀과 바나나·아몬드', style: 'protein', slots: ['아침', '간식'],
+      items: [{ id: 'oatmeal-soy', p: 1 }, { id: 'banana', p: 1 }, { id: 'almond', p: 0.5 }],
+      vegan: true, tip: '아침에 조리 없이 식물성 단백질과 칼슘을 채워요.' },
+    { id: 'vp4', name: '콩불고기와 잡곡밥', style: 'protein', slots: ['점심', '저녁'],
+      items: [{ id: 'kongbulgogi', p: 1 }, { id: 'mixed-grain-rice', p: 0.7 }, { id: 'bean-sprout-namul', p: 1 }],
+      vegan: true, tip: '고기 대신 콩으로 담백하게, 양념은 줄인 구성이에요.' },
+    { id: 'vp5', name: '템페 현미 볼', style: 'protein', slots: ['점심', '저녁'],
+      items: [{ id: 'tempeh-bowl', p: 1 }, { id: 'cucumber', p: 1 }],
+      vegan: true, tip: '발효 콩인 템페로 단백질과 식이섬유를 함께 담았어요.' },
+    { id: 'vp6', name: '유부초밥과 미역국(채수)', style: 'protein', slots: ['점심', '저녁'],
+      items: [{ id: 'yubu-coin', p: 1 }, { id: 'seaweed-soup-vegan', p: 1 }, { id: 'cucumber', p: 1 }],
+      vegan: true, tip: '채수로 낸 미역국이라 나트륨이 낮은 편이에요.' },
+    { id: 'vb1', name: '비건 비빔밥과 귤', style: 'balance', slots: ['점심'],
+      items: [{ id: 'vegan-bibimbap', p: 1 }, { id: 'tangerine', p: 1 }],
+      vegan: true, tip: '채소와 두부로 담은 비빔밥 한 그릇이에요.' },
+    { id: 'vb2', name: '두부 커리와 잡곡밥', style: 'balance', slots: ['저녁'],
+      items: [{ id: 'curry-tofu', p: 1 }, { id: 'mixed-grain-rice', p: 0.6 }, { id: 'spinach-namul', p: 1 }],
+      vegan: true, tip: '향신료로 맛을 내 소금은 적게 쓴 구성이에요.' },
+    { id: 'vb3', name: '들깨 버섯 국수와 에다마메', style: 'balance', slots: ['점심', '저녁'],
+      items: [{ id: 'perilla-noodles', p: 1 }, { id: 'edamame', p: 0.5 }],
+      vegan: true, tip: '들깨 고소함에 콩 단백질을 더한 면 요리예요.' },
+    { id: 'vb4', name: '아보카도 현미 볼', style: 'balance', slots: ['점심', '저녁'],
+      items: [{ id: 'avocado-rice-bowl', p: 1 }, { id: 'cherry-tomato', p: 1 }],
+      vegan: true, tip: '좋은 지방과 채소를 한 그릇에 담았어요.' },
+    { id: 'vb5', name: '두유 오트밀 베리 볼', style: 'balance', slots: ['아침', '간식'],
+      items: [{ id: 'oatmeal-soy', p: 1 }, { id: 'blueberry', p: 1 }, { id: 'walnut', p: 0.4 }],
+      vegan: true, tip: '아침을 가벼우면서 든든하게 여는 비건 구성이에요.' },
+    { id: 'vb6', name: '들깨 버섯볶음 집밥', style: 'balance', slots: ['저녁'],
+      items: [{ id: 'mushroom-stir', p: 1 }, { id: 'mixed-grain-rice', p: 0.6 }, { id: 'roasted-veg', p: 1 }],
+      vegan: true, tip: '버섯과 구운 야채로 부피를 채운 집밥이에요.' },
+    { id: 'vl1', name: '에다마메와 방울토마토', style: 'light', slots: ['점심', '간식'],
+      items: [{ id: 'edamame', p: 1 }, { id: 'cherry-tomato', p: 1 }],
+      vegan: true, tip: '간식으로도 좋은 가벼운 콩 단백질이에요.' },
+    { id: 'vl2', name: '두부 샐러드 볼(비건)', style: 'light', slots: ['점심', '저녁'],
+      items: [{ id: 'tofu', p: 1.2 }, { id: 'salad-mix', p: 1.5 }, { id: 'avocado', p: 0.5 }],
+      vegan: true, tip: '순두부 대신 굳은 두부를 쓰면 단백질이 더 든든해요.' },
+    { id: 'vl3', name: '미역국과 구운 야채', style: 'light', slots: ['아침', '저녁'],
+      items: [{ id: 'seaweed-soup-vegan', p: 1 }, { id: 'roasted-veg', p: 1 }, { id: 'brown-rice', p: 0.4 }],
+      vegan: true, tip: '속이 편한 국물에 채소를 곁들인 가벼운 구성이에요.' },
+    { id: 'vl4', name: '두유와 바나나·아몬드', style: 'light', slots: ['아침', '간식', '저녁'],
+      items: [{ id: 'soy-milk', p: 1 }, { id: 'banana', p: 1 }, { id: 'almond', p: 0.5 }],
+      vegan: true, tip: '5분이면 되는 가장 가벼운 비건 아침이에요.' },
+    { id: 'vl5', name: '병아리콩 샐러드', style: 'light', slots: ['점심', '간식'],
+      items: [{ id: 'chickpea-salad', p: 1 }, { id: 'cucumber', p: 1 }],
+      vegan: true, tip: '올리브오일과 레몬만으로 간한 가벼운 볼이에요.' }
   ];
 
   /* 인바디 권장 식단표: 하루 3가지 패턴 */
@@ -525,5 +629,5 @@
     }
   ];
 
-  window.DIET_DATA = { foods, plates, patterns };
+  window.DIET_DATA = { foods, plates, patterns, veganFoodIds };
 })();
