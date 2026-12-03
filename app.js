@@ -11,7 +11,7 @@
   const PATTERNS = DATA.patterns;
 
   const STORE_KEY = 'harugyunhyung.state.v1';
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const NUTS = ['kcal', 'carb', 'protein', 'fat', 'sugar', 'sodium', 'fiber', 'calcium', 'iron', 'vitc'];
   const MEALS = [
     { key: 'breakfast', label: '아침', en: 'breakfast' },
@@ -32,6 +32,7 @@
   const ACTIVITY_LABEL = { low: '낮음 (주로 앉아 지냄)', normal: '보통 (주 2~3회 운동)', active: '활동적 (주 4회 이상 운동)' };
   const GOAL_LABEL = { lose: '체지방 감량', gain: '근력 증가·린매스업', maintain: '체중 유지' };
   const RECIPE_TAGS = ['아침', '점심', '저녁', '간식', '간편식', '고단백', '저염', '저탄수', '고섬유', '채식'];
+  const DINING_CATEGORIES = ['한식', '일식', '중식', '양식', '샐러드', '포케', '분식', '아시안', '카페', '기타'];
   const DEFAULT_TARGETS = { kcal: 1800, carb: 225, protein: 70, fat: 50, sugar: 45, sodium: 2000, fiber: 20, calcium: 700, iron: 12, vitc: 100 };
   const WORKOUT_PRESETS = [
     { name: '걷기', kind: 'cardio', met: 3.5 },
@@ -98,6 +99,7 @@
       workouts: {},
       prefs: { likes: [], dislikes: [] },
       recipes: [],
+      eatingOutMenus: [],
       settings: { sample: false, veganDefault: false, createdAt: new Date().toISOString() }
     };
   }
@@ -117,6 +119,7 @@
       if (!Array.isArray(st.inbody)) st.inbody = [];
       if (!Array.isArray(st.weights)) st.weights = [];
       if (!Array.isArray(st.recipes)) st.recipes = [];
+      if (!Array.isArray(st.eatingOutMenus)) st.eatingOutMenus = [];
       if (!st.logs || typeof st.logs !== 'object') st.logs = {};
       if (!st.workouts || typeof st.workouts !== 'object') st.workouts = {};
       Object.keys(st.workouts).forEach(k => {
@@ -146,9 +149,13 @@
     date: todayISO(),
     calMonth: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
     calSel: todayISO(),
+    recipeTab: 'mine',
     recipeQ: '',
     recipeTag: '전체',
     expandedRecipe: null,
+    diningQ: '',
+    diningCat: '전체',
+    diningVegan: false,
     pattern: 'cut',
     showInbodyForm: false,
     recSwap: { protein: 0, balance: 0, light: 0 },
@@ -1467,18 +1474,80 @@
     const hay = norm([r.title, r.ingredients, r.steps, (r.tags || []).join(' ')].join(' '));
     return hay.includes(norm(q));
   }
+  function diningMatches(m, q, cat, veganOnly) {
+    if (cat && cat !== '전체' && m.category !== cat) return false;
+    if (veganOnly && !m.vegan) return false;
+    if (!q) return true;
+    const hay = norm([m.name, m.brand, m.category, m.tip].join(' '));
+    return hay.includes(norm(q));
+  }
+  /* 저장된 레시피·외식 메뉴의 영양값을 끼니 기록용 영양 객체로 옮깁니다. 식이섬유 포함. */
+  function nutFromEntry(o) {
+    const nut = emptyNut();
+    if (!o) return nut;
+    NUTS.forEach(k => { nut[k] = Number(o[k]) || 0; });
+    return nut;
+  }
+  /* 카드에 붙는 영양 배지 한 줄 — 값이 있는 항목만, 식이섬유는 강조. */
+  const NUT_BADGE = [
+    ['kcal', '칼로리', 'kcal'], ['protein', '단백질', 'g'], ['carb', '탄수화물', 'g'],
+    ['fat', '지방', 'g'], ['sugar', '당류', 'g'], ['sodium', '나트륨', 'mg'], ['fiber', '식이섬유', 'g']
+  ];
+  function nutriChips(o, skip) {
+    const out = NUT_BADGE.filter(([k]) => !(skip || []).includes(k) && Number(o && o[k]) > 0)
+      .map(([k, label, unit]) => {
+        const val = (k === 'kcal' || k === 'sodium') ? fK(o[k]) : f1(o[k]);
+        return `<span${k === 'fiber' ? ' class="hl"' : ''}>${label} <b>${val}${unit}</b></span>`;
+      });
+    return out.length ? `<div class="nutrl">${out.join('')}</div>` : '';
+  }
+  function headNut(o) {
+    return [o.kcal ? `${fK(o.kcal)}kcal` : '', o.protein ? `단백질 ${f1(o.protein)}g` : ''].filter(Boolean).join(' · ');
+  }
+  function renderRecipeTabs() {
+    const tabs = $('#recipe-tabs');
+    if (!tabs) return;
+    Array.from(tabs.querySelectorAll('[data-act="recipe-tab"]')).forEach(b => {
+      const on = b.dataset.tab === ui.recipeTab;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
   function renderRecipes() {
-    $('#recipe-search-area').innerHTML = `
-      <div class="search">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.4" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-        <input id="recipe-q" type="search" placeholder="레시피·재료 검색" value="${esc(ui.recipeQ)}" autocomplete="off" aria-label="레시피 검색">
-      </div>
-      <div class="chips" id="recipe-chips" style="margin-top:11px">
-        ${['전체'].concat(RECIPE_TAGS.slice(0, 7)).map(t => `<button class="chip ${ui.recipeTag === t ? 'is-on' : ''}" type="button" data-act="recipe-tag" data-tag="${t}">${t}</button>`).join('')}
-      </div>
-      <div class="section-head" style="margin-top:16px"><h2>내 레시피 <span class="hint num">${S.recipes.length}</span></h2>
-        <button class="more-btn" type="button" data-act="recipe-new">+ 새 레시피</button></div>`;
-    renderRecipeList();
+    renderRecipeTabs();
+    const mine = ui.recipeTab === 'mine';
+    const mineWrap = $('#recipe-mine');
+    const dineWrap = $('#recipe-dining');
+    if (mineWrap) mineWrap.hidden = !mine;
+    if (dineWrap) dineWrap.hidden = mine;
+    if (mine) {
+      $('#recipe-search-area').innerHTML = `
+        <div class="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.4" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <input id="recipe-q" type="search" placeholder="레시피·재료 검색" value="${esc(ui.recipeQ)}" autocomplete="off" aria-label="레시피 검색">
+        </div>
+        <div class="chips" id="recipe-chips" style="margin-top:11px">
+          ${['전체'].concat(RECIPE_TAGS.slice(0, 7)).map(t => `<button class="chip ${ui.recipeTag === t ? 'is-on' : ''}" type="button" data-act="recipe-tag" data-tag="${t}">${t}</button>`).join('')}
+        </div>
+        <div class="section-head" style="margin-top:16px"><h2>내 레시피 <span class="hint num">${S.recipes.length}</span></h2>
+          <button class="more-btn" type="button" data-act="recipe-new">+ 새 레시피</button></div>`;
+      if ($('#dining-list')) $('#dining-list').innerHTML = '';
+      renderRecipeList();
+    } else {
+      $('#recipe-search-area').innerHTML = `
+        <div class="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.4" stroke="currentColor" stroke-width="1.7"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <input id="dining-q" type="search" placeholder="메뉴·식당 검색" value="${esc(ui.diningQ)}" autocomplete="off" aria-label="외식 메뉴 검색">
+        </div>
+        <div class="chips" id="dining-chips" style="margin-top:11px">
+          ${['전체'].concat(DINING_CATEGORIES).map(c => `<button class="chip ${ui.diningCat === c ? 'is-on' : ''}" type="button" data-act="dining-filter" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+          <button class="chip ${ui.diningVegan ? 'is-on' : ''}" type="button" data-act="dining-vegan-filter" aria-pressed="${ui.diningVegan}">비건만</button>
+        </div>
+        <div class="section-head" style="margin-top:16px"><h2>건강한 외식 메뉴 <span class="hint num">${S.eatingOutMenus.length}</span></h2>
+          <button class="more-btn" type="button" data-act="dining-new">+ 새 메뉴</button></div>`;
+      if ($('#recipe-list')) $('#recipe-list').innerHTML = '';
+      renderDiningList();
+    }
   }
   function renderRecipeList() {
     const list = S.recipes.filter(r => recipeMatches(r, ui.recipeQ, ui.recipeTag));
@@ -1495,14 +1564,13 @@
     }
     el.innerHTML = list.map(r => {
       const open = ui.expandedRecipe === r.id;
-      const kcal = r.kcal ? `${fK(r.kcal)}kcal` : '';
-      const prot = r.protein ? `단백질 ${f1(r.protein)}g` : '';
       return `<article class="recipe">
         <div class="recipe-top">
           <h3>${esc(r.title)}</h3>
-          <span class="kcal">${[kcal, prot].filter(Boolean).join(' · ')}</span>
+          <span class="kcal">${headNut(r)}</span>
         </div>
         <div class="tags">${(r.tags || []).map(t => `<span class="tag tag--${esc(t)}">${esc(t)}</span>`).join('')}</div>
+        ${nutriChips(r, ['kcal', 'protein'])}
         ${open ? `<div class="body">
           ${r.ingredients ? `<div><div class="k">재료</div><p>${esc(r.ingredients)}</p></div>` : ''}
           ${r.steps ? `<div><div class="k">만드는 법</div><p>${esc(r.steps)}</p></div>` : ''}
@@ -1515,6 +1583,37 @@
         </div>
       </article>`;
     }).join('');
+  }
+  function renderDiningList() {
+    const list = S.eatingOutMenus.filter(m => diningMatches(m, ui.diningQ, ui.diningCat, ui.diningVegan));
+    const el = $('#dining-list');
+    if (!el) return;
+    if (!S.eatingOutMenus.length) {
+      el.innerHTML = `<div class="card"><p class="empty" style="padding:18px 6px"><b>아직 저장한 외식 메뉴가 없어요</b>자주 찾는 메뉴와 주문 팁을 저장해 두면, 먹을 때 영양성분까지 그대로 오늘 식단에 담을 수 있어요.</p>
+        <button class="btn btn--primary btn--block" type="button" data-act="dining-new">첫 외식 메뉴 추가하기</button></div>`;
+      return;
+    }
+    if (!list.length) {
+      el.innerHTML = `<div class="card"><p class="empty">조건에 맞는 메뉴가 없어요. 검색어나 카테고리를 바꿔 보세요.</p></div>`;
+      return;
+    }
+    el.innerHTML = list.map(m => `<article class="recipe dining">
+      <div class="recipe-top">
+        <h3>${esc(m.name)}${m.brand ? `<span class="brand">${esc(m.brand)}</span>` : ''}</h3>
+        <span class="kcal">${headNut(m)}</span>
+      </div>
+      <div class="tags">
+        <span class="tag tag--dining">${esc(m.category || '기타')}</span>
+        ${m.vegan ? '<span class="tag tag--vegan">비건</span>' : ''}
+      </div>
+      ${nutriChips(m, ['kcal', 'protein'])}
+      ${m.tip ? `<p class="tip-line"><b>주문 팁</b>${esc(m.tip)}</p>` : ''}
+      <div class="acts">
+        <button class="btn btn--primary btn--sm" type="button" data-act="dining-add" data-id="${m.id}">오늘 식단에 추가</button>
+        <button class="btn btn--ghost" type="button" data-act="dining-edit" data-id="${m.id}" aria-label="수정">수정</button>
+        <button class="btn btn--ghost" type="button" data-act="dining-del" data-id="${m.id}" aria-label="삭제">삭제</button>
+      </div>
+    </article>`).join('');
   }
 
   /* ------------------------------------------------------------------ render: settings */
@@ -1605,7 +1704,7 @@
         <h3><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M4 7.5C4 6.1 5.1 5 6.5 5h11C18.9 5 20 6.1 20 7.5v9c0 1.4-1.1 2.5-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z" stroke="currentColor" stroke-width="1.6"/><path d="M4 10h16" stroke="currentColor" stroke-width="1.6"/></svg>데이터 백업 · 복원</h3>
         <p class="desc">기록은 이 브라우저의 저장소에만 있어요. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 JSON으로 백업해 두세요.</p>
         <div style="margin-top:8px">
-          <div class="data-row"><div class="t"><b>JSON으로 내보내기</b><span>식단·인바디·레시피·메모 전부 포함</span></div><button class="btn btn--sm" type="button" data-act="export">내보내기</button></div>
+          <div class="data-row"><div class="t"><b>JSON으로 내보내기</b><span>식단·인바디·레시피·외식 메뉴·메모 전부 포함</span></div><button class="btn btn--sm" type="button" data-act="export">내보내기</button></div>
           <div class="data-row"><div class="t"><b>백업 파일 불러오기</b><span>같은 파일을 다시 넣어 복원</span></div><button class="btn btn--sm" type="button" data-act="import">가져오기</button></div>
           <div class="data-row"><div class="t"><b>${S.settings.sample ? '샘플 데이터 종료' : '샘플 데이터 체험'}</b><span>${S.settings.sample ? '지금 보고 있는 값은 모두 예시예요' : '예시 기록으로 화면을 먼저 둘러보기'}</span></div><button class="btn btn--sm ${S.settings.sample ? 'btn--danger' : 'btn--soft'}" type="button" data-act="sample">${S.settings.sample ? '종료' : '체험'}</button></div>
           <div class="data-row"><div class="t"><b>모든 기록 초기화</b><span>이 기기의 기록을 지웁니다 (되돌릴 수 없음)</span></div><button class="btn btn--sm btn--danger" type="button" data-act="clear">초기화</button></div>
@@ -1697,6 +1796,7 @@
     else if (sheet.type === 'weight') html = sheetWeight();
     else if (sheet.type === 'workout') html = sheetWorkout();
     else if (sheet.type === 'recipe') html = sheetRecipe();
+    else if (sheet.type === 'dining') html = sheetDining();
     else if (sheet.type === 'mealpick') html = sheetMealPick();
     else if (sheet.type === 'pref') html = sheetPref();
     else if (sheet.type === 'confirm') html = sheetConfirm();
@@ -1958,7 +2058,9 @@
       protein: r.protein != null ? r.protein : '',
       carb: r.carb != null ? r.carb : '',
       fat: r.fat != null ? r.fat : '',
-      sodium: r.sodium != null ? r.sodium : ''
+      sugar: r.sugar != null ? r.sugar : '',
+      sodium: r.sodium != null ? r.sodium : '',
+      fiber: r.fiber != null ? r.fiber : ''
     });
   }
   function sheetRecipe() {
@@ -1976,36 +2078,97 @@
         <span class="hint">한 줄에 하나씩 적어도 좋아요.</span></label>
       <label class="field" style="margin-top:12px"><span class="lb">만드는 법 / 메모</span>
         <textarea class="textarea" id="rc-steps" maxlength="1200" placeholder="1. 닭가슴살을 두드려 밑간한다…">${esc(s.steps)}</textarea></label>
-      <div class="field" style="margin-top:14px"><span class="lb">영양 메모 (선택)</span>
+      <div class="field" style="margin-top:14px"><span class="lb">영양성분 (1인분, 선택)</span>
         <div class="nutri-grid">
           <label class="field"><span class="lb">칼로리 (kcal)</span><input class="input" id="rc-kcal" type="number" min="0" step="1" inputmode="numeric" value="${s.kcal}" placeholder="—"></label>
           <label class="field"><span class="lb">단백질 (g)</span><input class="input" id="rc-prot" type="number" min="0" step="0.1" inputmode="decimal" value="${s.protein}" placeholder="—"></label>
           <label class="field"><span class="lb">탄수화물 (g)</span><input class="input" id="rc-carb" type="number" min="0" step="0.1" inputmode="decimal" value="${s.carb}" placeholder="—"></label>
           <label class="field"><span class="lb">지방 (g)</span><input class="input" id="rc-fat" type="number" min="0" step="0.1" inputmode="decimal" value="${s.fat}" placeholder="—"></label>
+          <label class="field"><span class="lb">당류 (g)</span><input class="input" id="rc-sugar" type="number" min="0" step="0.1" inputmode="decimal" value="${s.sugar}" placeholder="—"></label>
           <label class="field"><span class="lb">나트륨 (mg)</span><input class="input" id="rc-sodium" type="number" min="0" step="1" inputmode="numeric" value="${s.sodium}" placeholder="—"></label>
+          <label class="field"><span class="lb">식이섬유 (g)</span><input class="input" id="rc-fiber" type="number" min="0" step="0.1" inputmode="decimal" value="${s.fiber}" placeholder="—"></label>
         </div>
-        <span class="hint">비워 두면 기록 시 0으로 계산돼요. 나중에 고칠 수 있어요.</span>
+        <span class="hint">비워 두면 기록 시 0으로 계산돼요. 식이섬유까지 넣으면 하루·주간 피드백에 함께 반영돼요.</span>
       </div>`,
       `<div class="btn-row"><button class="btn" type="button" data-act="sheet-close">취소</button>
         <button class="btn btn--primary" type="button" data-act="recipe-save">저장</button></div>`);
   }
 
+  /* ---------------- dining-out menu sheet ---------------- */
+  function openDiningSheet(edit) {
+    const m = edit || {};
+    openSheet('dining', {
+      editId: m.id || null,
+      name: m.name || '',
+      brand: m.brand || '',
+      category: m.category || '샐러드',
+      vegan: !!m.vegan,
+      kcal: m.kcal != null ? m.kcal : '',
+      protein: m.protein != null ? m.protein : '',
+      carb: m.carb != null ? m.carb : '',
+      fat: m.fat != null ? m.fat : '',
+      sugar: m.sugar != null ? m.sugar : '',
+      sodium: m.sodium != null ? m.sodium : '',
+      fiber: m.fiber != null ? m.fiber : '',
+      tip: m.tip || ''
+    });
+  }
+  function sheetDining() {
+    const s = sheet;
+    return sheetHTML(s.editId ? '외식 메뉴 수정' : '새 외식 메뉴',
+      `<label class="field"><span class="lb">메뉴명</span>
+        <input class="input" id="dm-name" type="text" maxlength="60" placeholder="예: 닭가슴살 포케" value="${esc(s.name)}"></label>
+      <label class="field" style="margin-top:11px"><span class="lb">식당 · 브랜드 (선택)</span>
+        <input class="input" id="dm-brand" type="text" maxlength="40" placeholder="예: 포케올데이" value="${esc(s.brand)}"></label>
+      <div class="field" style="margin-top:12px"><span class="lb">카테고리</span>
+        <div class="chips inset" id="dm-cats" style="flex-wrap:wrap;overflow:visible">
+          ${DINING_CATEGORIES.map(c => `<button class="chip ${s.category === c ? 'is-on' : ''}" type="button" data-act="dining-cat" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+        </div>
+      </div>
+      <label class="check-row"><input type="checkbox" id="dm-vegan" ${s.vegan ? 'checked' : ''}>
+        <span>비건 메뉴예요<span class="sub">고기·생선·달걀·유제품 없이 주문할 수 있어요</span></span></label>
+      <div class="field" style="margin-top:14px"><span class="lb">영양성분 (1인분, 선택)</span>
+        <div class="nutri-grid">
+          <label class="field"><span class="lb">칼로리 (kcal)</span><input class="input" id="dm-kcal" type="number" min="0" step="1" inputmode="numeric" value="${s.kcal}" placeholder="—"></label>
+          <label class="field"><span class="lb">단백질 (g)</span><input class="input" id="dm-prot" type="number" min="0" step="0.1" inputmode="decimal" value="${s.protein}" placeholder="—"></label>
+          <label class="field"><span class="lb">탄수화물 (g)</span><input class="input" id="dm-carb" type="number" min="0" step="0.1" inputmode="decimal" value="${s.carb}" placeholder="—"></label>
+          <label class="field"><span class="lb">지방 (g)</span><input class="input" id="dm-fat" type="number" min="0" step="0.1" inputmode="decimal" value="${s.fat}" placeholder="—"></label>
+          <label class="field"><span class="lb">당류 (g)</span><input class="input" id="dm-sugar" type="number" min="0" step="0.1" inputmode="decimal" value="${s.sugar}" placeholder="—"></label>
+          <label class="field"><span class="lb">나트륨 (mg)</span><input class="input" id="dm-sodium" type="number" min="0" step="1" inputmode="numeric" value="${s.sodium}" placeholder="—"></label>
+          <label class="field"><span class="lb">식이섬유 (g)</span><input class="input" id="dm-fiber" type="number" min="0" step="0.1" inputmode="decimal" value="${s.fiber}" placeholder="—"></label>
+        </div>
+        <span class="hint">메뉴판·앱에 적힌 값을 몰라도 됩니다. 대략만 넣어도 기록될 때 합계에 반영돼요.</span>
+      </div>
+      <label class="field" style="margin-top:13px"><span class="lb">메모 · 주문 팁 (선택)</span>
+        <textarea class="textarea" id="dm-tip" maxlength="300" placeholder="예: 소스는 반만, 현미밥으로 변경">${esc(s.tip)}</textarea></label>
+      <p class="sheet-note">저장한 메뉴는 ‘오늘 식단에 추가’로 아침·점심·저녁·간식 어디에든 담을 수 있어요.</p>`,
+      `<div class="btn-row"><button class="btn" type="button" data-act="sheet-close">취소</button>
+        <button class="btn btn--primary" type="button" data-act="dining-save">저장</button></div>`);
+  }
+
   /* ---------------- meal pick ---------------- */
-  function openMealPick(recipeId) {
-    const r = S.recipes.find(x => x.id === recipeId);
-    if (!r) return;
-    openSheet('mealpick', { recipeId });
+  function mealPickEntry() {
+    if (!sheet) return null;
+    const list = sheet.itemKind === 'dining' ? S.eatingOutMenus : S.recipes;
+    return list.find(x => x.id === sheet.itemId) || null;
+  }
+  function openMealPick(itemId, kind) {
+    const list = kind === 'dining' ? S.eatingOutMenus : S.recipes;
+    if (!list.find(x => x.id === itemId)) return;
+    openSheet('mealpick', { itemId, itemKind: kind || 'recipe' });
   }
   function sheetMealPick() {
-    const r = S.recipes.find(x => x.id === sheet.recipeId);
+    const r = mealPickEntry();
+    const title = r ? (r.name || r.title || '') : '';
+    const sub = r && r.brand ? ` · ${r.brand}` : '';
     return sheetHTML('어느 끼니에 담을까요?',
       `<div class="fresults">
         ${MEALS.map(m => `<button class="fresult" type="button" data-act="meal-pick" data-meal="${m.key}">
-          <span class="fi"><b>${m.label}</b><span>${esc(r ? r.title : '')}</span></span>
+          <span class="fi"><b>${m.label}</b><span>${esc(title)}${esc(sub)}</span></span>
           <span class="plus"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
         </button>`).join('')}
       </div>
-      <p class="sheet-note">${r && r.kcal ? `${fK(r.kcal)}kcal · 단백질 ${f1(r.protein || 0)}g` : '영양 메모가 없으면 0kcal로 기록돼요.'} · 오늘(${mdWeek(todayISO())}) 식단에 추가됩니다.</p>`,
+      <p class="sheet-note">${r && Number(r.kcal) ? `${fK(r.kcal)}kcal · 단백질 ${f1(r.protein || 0)}g · 식이섬유 ${f1(r.fiber || 0)}g` : '영양성분이 없으면 0kcal로 기록돼요.'} · 오늘(${mdWeek(todayISO())}) 식단에 추가됩니다.</p>`,
       `<button class="btn btn--block" type="button" data-act="sheet-close">취소</button>`);
   }
 
@@ -2196,7 +2359,8 @@
         S.recipes.unshift({
           id: uid(), title: c.plate.name, tags: Array.from(new Set(tags)),
           ingredients: c.plate.items.map(it => { const f = FOOD.get(it.id); return `${f.name} ${f1(it.p)}인분`; }).join(', '),
-          steps: c.plate.tip || '', kcal: Math.round(n.kcal), protein: r1(n.protein), carb: r1(n.carb), fat: r1(n.fat), sodium: Math.round(n.sodium),
+          steps: c.plate.tip || '', kcal: Math.round(n.kcal), protein: r1(n.protein), carb: r1(n.carb), fat: r1(n.fat),
+          sugar: r1(n.sugar), sodium: Math.round(n.sodium), fiber: r1(n.fiber),
           createdAt: new Date().toISOString()
         });
         save(); renderRecipes(); toast('레시피에 저장했어요');
@@ -2237,7 +2401,32 @@
         renderCalendar(); break;
       }
       case 'go-day': ui.date = d.date; applyView('today'); break;
-      case 'recipe-tag': ui.recipeTag = d.tag; renderRecipes(); break;
+      case 'recipe-tag': ui.recipeTag = d.tag; renderRecipeList(); break;
+      case 'recipe-tab': ui.recipeTab = d.tab === 'dining' ? 'dining' : 'mine'; renderRecipes(); break;
+      case 'dining-filter': ui.diningCat = d.cat; renderRecipes(); break;
+      case 'dining-vegan-filter': ui.diningVegan = !ui.diningVegan; renderRecipes(); break;
+      case 'dining-new': openDiningSheet(null); break;
+      case 'dining-edit': { const m = S.eatingOutMenus.find(x => x.id === d.id); if (m) openDiningSheet(m); break; }
+      case 'dining-cat': {
+        readDiningForm();
+        sheet.category = d.cat;
+        renderSheet();
+        break;
+      }
+      case 'dining-save': saveDining(); break;
+      case 'dining-add': openMealPick(d.id, 'dining'); break;
+      case 'dining-del': {
+        const m = S.eatingOutMenus.find(x => x.id === d.id);
+        openConfirm({
+          title: '외식 메뉴 삭제', danger: true, okLabel: '삭제',
+          message: `‘${esc(m ? m.name : '')}’ 메뉴를 지울까요?`,
+          onOk: () => {
+            S.eatingOutMenus = S.eatingOutMenus.filter(x => x.id !== d.id);
+            save(); renderRecipes(); toast('외식 메뉴를 지웠어요');
+          }
+        });
+        break;
+      }
       case 'recipe-toggle': ui.expandedRecipe = ui.expandedRecipe === d.id ? null : d.id; renderRecipeList(); break;
       case 'recipe-new': openRecipeSheet(null); break;
       case 'recipe-edit': { const r = S.recipes.find(x => x.id === d.id); if (r) openRecipeSheet(r); break; }
@@ -2254,14 +2443,16 @@
         });
         break;
       }
-      case 'recipe-add': openMealPick(d.id); break;
+      case 'recipe-add': openMealPick(d.id, 'recipe'); break;
       case 'meal-pick': {
-        const r = S.recipes.find(x => x.id === sheet.recipeId);
+        const r = mealPickEntry();
         if (!r) { closeSheet(); break; }
-        const nut = { kcal: r.kcal || 0, protein: r.protein || 0, carb: r.carb || 0, fat: r.fat || 0, sugar: 0, sodium: r.sodium || 0, fiber: 0, calcium: 0, iron: 0, vitc: 0 };
-        addItems(todayISO(), d.meal, [makeItem(r.title, 1, nut, { recipeId: r.id })]);
+        const isDining = sheet.itemKind === 'dining';
+        const title = r.name || r.title || '';
+        const nut = nutFromEntry(r);
+        addItems(todayISO(), d.meal, [makeItem(title, 1, nut, isDining ? { diningId: r.id } : { recipeId: r.id })]);
         closeSheet(); renderAll();
-        toast(`‘${r.title}’${josa(r.title, '을', '를')} ${MEAL_LABEL[d.meal]}에 담았어요`);
+        toast(`‘${title}’${josa(title, '을', '를')} ${MEAL_LABEL[d.meal]}에 담았어요`);
         break;
       }
       case 'pref-add': {
@@ -2307,7 +2498,7 @@
             title: '샘플 데이터 종료', okLabel: '종료', message: '샘플 기록을 지우고 빈 상태로 돌아갈까요?', detail: '직접 기록한 내용이 있다면 함께 사라져요. 먼저 백업을 권해요.', danger: true,
             onOk: () => { S = blankState(); save(true); ui.date = todayISO(); renderAll(); toast('샘플을 종료했어요'); }
           });
-        } else if (Object.keys(S.logs).length || S.weights.length || S.inbody.length || S.recipes.length) {
+        } else if (Object.keys(S.logs).length || S.weights.length || S.inbody.length || S.recipes.length || S.eatingOutMenus.length) {
           openConfirm({
             title: '샘플 데이터로 보기', okLabel: '샘플 보기', message: '지금 기록을 샘플로 바꿀까요?', detail: '현재 기록은 이 브라우저에서 사라져요. 필요하면 먼저 JSON으로 내보내 주세요.', danger: true,
             onOk: () => { loadSample(); }
@@ -2320,7 +2511,7 @@
       case 'clear': {
         openConfirm({
           title: '모든 기록 초기화', danger: true, okLabel: '모두 지우기',
-          message: '이 기기의 식단·인바디·레시피·메모를 모두 지울까요?',
+          message: '이 기기의 식단·인바디·레시피·외식 메뉴·메모를 모두 지울까요?',
           detail: '되돌릴 수 없어요. 필요하면 먼저 JSON으로 내보내 주세요.',
           onOk: () => { S = blankState(); save(true); ui.date = todayISO(); renderAll(); toast('모두 지웠어요'); }
         });
@@ -2372,7 +2563,7 @@
       case 'food-from-recipe': {
         const r = S.recipes.find(x => x.id === d.id);
         if (!r) break;
-        const nut = { kcal: r.kcal || 0, protein: r.protein || 0, carb: r.carb || 0, fat: r.fat || 0, sugar: 0, sodium: r.sodium || 0, fiber: 0, calcium: 0, iron: 0, vitc: 0 };
+        const nut = nutFromEntry(r);
         addItems(sheet.date, sheet.meal, [makeItem(r.title, 1, nut, { recipeId: r.id })]);
         const ml = MEAL_LABEL[sheet.meal];
         closeSheet(); renderAll(); toast(`‘${r.title}’${josa(r.title, '을', '를')} ${ml}에 담았어요`);
@@ -2476,7 +2667,9 @@
       protein: num('#rc-prot') || null,
       carb: num('#rc-carb') || null,
       fat: num('#rc-fat') || null,
+      sugar: num('#rc-sugar') || null,
       sodium: num('#rc-sodium') || null,
+      fiber: num('#rc-fiber') || null,
       updatedAt: new Date().toISOString()
     };
     if (sheet.editId) {
@@ -2490,6 +2683,45 @@
     const wasEdit = !!sheet.editId;
     closeSheet(); renderRecipes();
     toast(wasEdit ? '레시피를 수정했어요' : '레시피를 저장했어요');
+  }
+  function readDiningForm() {
+    if (!sheet) return;
+    const map = { name: '#dm-name', brand: '#dm-brand', kcal: '#dm-kcal', protein: '#dm-prot',
+      carb: '#dm-carb', fat: '#dm-fat', sugar: '#dm-sugar', sodium: '#dm-sodium', fiber: '#dm-fiber', tip: '#dm-tip' };
+    Object.keys(map).forEach(k => { const el = $(map[k]); if (el) sheet[k] = el.value; });
+    const vg = $('#dm-vegan'); if (vg) sheet.vegan = !!vg.checked;
+  }
+  function saveDining() {
+    const name = ($('#dm-name').value || '').trim();
+    if (!name) { toast('메뉴명을 적어 주세요'); $('#dm-name').focus(); return; }
+    const num = id => { const el = $(id); const v = el ? Number(el.value) : 0; return v > 0 ? v : 0; };
+    const rec = {
+      id: sheet.editId || uid(),
+      name,
+      brand: ($('#dm-brand').value || '').trim(),
+      category: sheet.category || '기타',
+      vegan: !!($('#dm-vegan') && $('#dm-vegan').checked),
+      kcal: num('#dm-kcal') || null,
+      protein: num('#dm-prot') || null,
+      carb: num('#dm-carb') || null,
+      fat: num('#dm-fat') || null,
+      sugar: num('#dm-sugar') || null,
+      sodium: num('#dm-sodium') || null,
+      fiber: num('#dm-fiber') || null,
+      tip: ($('#dm-tip').value || '').trim(),
+      updatedAt: new Date().toISOString()
+    };
+    if (sheet.editId) {
+      const i = S.eatingOutMenus.findIndex(x => x.id === sheet.editId);
+      if (i >= 0) S.eatingOutMenus[i] = Object.assign({}, S.eatingOutMenus[i], rec);
+    } else {
+      rec.createdAt = new Date().toISOString();
+      S.eatingOutMenus.unshift(rec);
+    }
+    save(true);
+    const wasEdit = !!sheet.editId;
+    closeSheet(); renderRecipes();
+    toast(wasEdit ? '외식 메뉴를 수정했어요' : '외식 메뉴를 저장했어요');
   }
 
   /* ------------------------------------------------------------------ export/import/sample */
@@ -2509,13 +2741,13 @@
     reader.onload = () => {
       try {
         const obj = JSON.parse(String(reader.result));
-        if (!obj || typeof obj !== 'object' || (!obj.logs && !obj.inbody && !obj.recipes && !obj.profile)) throw new Error('형식');
+        if (!obj || typeof obj !== 'object' || (!obj.logs && !obj.inbody && !obj.recipes && !obj.eatingOutMenus && !obj.profile)) throw new Error('형식');
         const base = blankState();
         const st = Object.assign(base, obj);
         st.profile = Object.assign(base.profile, obj.profile || {});
         st.prefs = Object.assign(base.prefs, obj.prefs || {});
         st.settings = Object.assign(base.settings, obj.settings || {});
-        ['inbody', 'weights', 'recipes'].forEach(k => { if (!Array.isArray(st[k])) st[k] = []; });
+        ['inbody', 'weights', 'recipes', 'eatingOutMenus'].forEach(k => { if (!Array.isArray(st[k])) st[k] = []; });
         ['likes', 'dislikes'].forEach(k => { if (!Array.isArray(st.prefs[k])) st.prefs[k] = []; });
         if (!st.logs || typeof st.logs !== 'object') st.logs = {};
         delete st.app; delete st.exportedAt; delete st.version;
@@ -2621,20 +2853,35 @@
       { id: uid(), title: '닭가슴살 두부 스테이크', tags: ['점심', '고단백', '저염'],
         ingredients: '닭가슴살 150g, 두부 1/4모, 올리브오일 1작은술, 마늘 약간, 후추',
         steps: '1. 닭가슴살을 두드려 소금 없이 후추만 뿌려 둔다.\n2. 두부는 물기를 빼고 으깬다.\n3. 팬에 올리브오일을 두르고 닭가슴살을 앞뒤로 굽는다.\n4. 두부를 곁들여 담고, 레몬즙을 살짝 뿌린다.',
-        kcal: 320, protein: 38, carb: 6, fat: 15, sodium: 310, createdAt: new Date().toISOString() },
+        kcal: 320, protein: 38, carb: 6, fat: 15, sugar: 1, sodium: 310, fiber: 2, createdAt: new Date().toISOString() },
       { id: uid(), title: '그릭요거트 베리볼', tags: ['아침', '간편식', '고단백'],
         ingredients: '무가당 그릭요거트 150g, 냉동 블루베리 한 줌, 아몬드 10알, 꿀 1작은술(선택)',
         steps: '요거트에 블루베리와 아몬드를 올린다. 단맛이 필요하면 꿀을 조금만.',
-        kcal: 275, protein: 17, carb: 18, fat: 16, sodium: 55, createdAt: new Date().toISOString() },
+        kcal: 275, protein: 17, carb: 18, fat: 16, sugar: 12, sodium: 55, fiber: 4, createdAt: new Date().toISOString() },
       { id: uid(), title: '저염 닭가슴살 볶음밥', tags: ['저녁', '고단백', '간편식'],
         ingredients: '현미밥 반 공기, 닭가슴살 100g, 브로콜리, 당근, 간장 1/2큰술, 참기름 약간',
         steps: '1. 닭가슴살과 채소를 잘게 썬다.\n2. 팬에 채소를 먼저 볶고 닭가슴살을 더한다.\n3. 밥을 넣고 간장으로 간한다.\n4. 참기름을 마지막에 두른다.',
-        kcal: 430, protein: 32, carb: 48, fat: 11, sodium: 620, createdAt: new Date().toISOString() }
+        kcal: 430, protein: 32, carb: 48, fat: 11, sugar: 3, sodium: 620, fiber: 5, createdAt: new Date().toISOString() }
+    ];
+    st.eatingOutMenus = [
+      { id: 'dine-poke', name: '닭가슴살 포케', brand: '동네 포케집', category: '포케', vegan: false,
+        kcal: 520, protein: 32, carb: 55, fat: 17, sugar: 8, sodium: 780, fiber: 7,
+        tip: '소스는 반만, 흰쌀밥 대신 현미밥으로 주문', createdAt: new Date().toISOString() },
+      { id: 'dine-sushi', name: '연어 초밥 8피스', brand: '회전초밥', category: '일식', vegan: false,
+        kcal: 480, protein: 24, carb: 68, fat: 11, sugar: 6, sodium: 920, fiber: 2,
+        tip: '간장은 종지에 조금만, 8피스까지만', createdAt: new Date().toISOString() },
+      { id: 'dine-hansik', name: '차돌 된장찌개 백반', brand: '동네 한식당', category: '한식', vegan: false,
+        kcal: 640, protein: 27, carb: 78, fat: 22, sugar: 9, sodium: 1550, fiber: 8,
+        tip: '국물은 건더기 위주로, 밥은 반 공기만', createdAt: new Date().toISOString() },
+      { id: 'dine-vegan-salad', name: '두부 스테이크 샐러드', brand: '비건키친', category: '샐러드', vegan: true,
+        kcal: 380, protein: 22, carb: 24, fat: 22, sugar: 6, sodium: 520, fiber: 9,
+        tip: '드레싱은 오일·식초로 따로 받기', createdAt: new Date().toISOString() }
     ];
     st.settings.sample = true;
     S = st;
     ui.date = t; ui.calSel = t; ui.calMonth = new Date(); ui.calMonth.setDate(1);
     ui.recipeQ = ''; ui.recipeTag = '전체'; ui.expandedRecipe = null;
+    ui.diningQ = ''; ui.diningCat = '전체'; ui.diningVegan = false;
     save(true); renderAll();
     toast('샘플 데이터로 둘러보는 중이에요');
   }
@@ -2657,6 +2904,9 @@
     } else if (e.target.id === 'recipe-q') {
       ui.recipeQ = e.target.value;
       renderRecipeList();
+    } else if (e.target.id === 'dining-q') {
+      ui.diningQ = e.target.value;
+      renderDiningList();
     } else if (e.target.id === 'portion-custom' && sheet && sheet.type === 'food') {
       const v = Number(e.target.value);
       if (v > 0) { sheet.portion = clamp(r1(v), 0.1, 10); }

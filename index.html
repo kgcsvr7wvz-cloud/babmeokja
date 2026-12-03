@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>밥먹자 — 식단·인바디 기록</title>
-<meta name="description" content="아침·점심·저녁 식단과 인바디 기록을 남기고, 오늘 남은 영양에 맞춰 다음 끼니를 추천받는 나만의 식단 관리 앱.">
+<meta name="description" content="아침·점심·저녁 식단과 인바디 기록을 남기고, 내 레시피와 건강한 외식 메뉴를 저장해 오늘 남은 영양에 맞춰 다음 끼니를 추천받는 나만의 식단 관리 앱.">
 <meta name="theme-color" content="#F7F5FB">
 <meta name="color-scheme" content="light">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -416,6 +416,22 @@ ul,ol{margin:0;padding:0;list-style:none}
 .recipe .acts .btn{flex:1 1 0}
 .recipe .acts .btn--ghost{flex:0 0 auto;padding:8px 10px;color:var(--muted)}
 .recipe .toggle{appearance:none;border:0;background:none;font-size:11px;font-weight:700;color:var(--violet-dk);padding:4px 0;text-align:left}
+/* 내 레시피 / 건강한 외식 메뉴 */
+.seg--wide{border-radius:14px}
+.seg--wide button{border-radius:11px;padding:9px 4px;font-size:12.5px}
+.recipe .brand{display:block;margin-top:2px;font-size:11px;font-weight:600;color:var(--muted-2);letter-spacing:0;line-height:1.4}
+.recipe .nutrl{display:flex;flex-wrap:wrap;gap:4px 9px;margin-top:8px;font-size:10.5px;color:var(--muted)}
+.recipe .nutrl span{white-space:nowrap}
+.recipe .nutrl b{font-weight:700;color:var(--ink-soft);font-variant-numeric:tabular-nums}
+.recipe .nutrl .hl{color:var(--violet-dk);background:var(--violet-lt);border-radius:6px;padding:1px 6px}
+.recipe .nutrl .hl b{color:var(--violet-dk)}
+.recipe .tag--dining{background:#EAF2F6;color:#436A80}
+.recipe .tag--vegan{background:#E9F5EC;color:#2F6B43}
+.recipe .tip-line{margin-top:9px;font-size:11.5px;color:var(--ink-soft);line-height:1.6;background:#FBFAFE;border:1px solid var(--line-soft);border-radius:10px;padding:8px 10px;word-break:keep-all}
+.recipe .tip-line b{font-weight:700;color:var(--violet-dk);margin-right:5px}
+.check-row{display:flex;align-items:flex-start;gap:10px;margin-top:12px;font-size:12.5px;font-weight:600;color:var(--ink-soft);line-height:1.45}
+.check-row input{width:19px;height:19px;margin:1px 0 0;accent-color:var(--violet);flex:0 0 auto}
+.check-row .sub{display:block;font-size:10.5px;font-weight:400;color:var(--muted-2);margin-top:1px}
 
 /* ---------- settings ---------- */
 .set-block{margin:0 20px 12px;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-lg);padding:17px;box-shadow:var(--sh)}
@@ -648,15 +664,24 @@ ul,ol{margin:0;padding:0;list-style:none}
     <!-- 레시피 -->
     <section class="view" id="view-recipes" role="tabpanel" aria-labelledby="tab-recipes" hidden>
       <div class="hero">
-        <p class="eyebrow">나만의 레시피</p>
-        <h1>내가 자주 만드는 한 끼</h1>
-        <p class="lede">재료와 만드는 법을 저장해 두고, 그대로 오늘 식단에 담아 기록할 수 있어요.</p>
+        <p class="eyebrow">레시피 · 외식 메뉴</p>
+        <h1>자주 먹는 한 끼,<br><span class="thin">밖에서 먹는 한 끼</span></h1>
+        <p class="lede">내 레시피와 건강한 외식 메뉴를 저장해 두고, 그대로 오늘 식단에 담아 기록할 수 있어요.</p>
+      </div>
+      <div class="pad" style="margin-bottom:2px">
+        <div class="seg seg--wide" id="recipe-tabs" role="tablist" aria-label="레시피와 외식 메뉴">
+          <button type="button" role="tab" aria-selected="true" class="is-on" data-act="recipe-tab" data-tab="mine">내 레시피</button>
+          <button type="button" role="tab" aria-selected="false" data-act="recipe-tab" data-tab="dining">건강한 외식 메뉴</button>
+        </div>
       </div>
       <div id="recipe-search-area"></div>
-      <div class="section" style="margin-top:14px">
+      <div class="section" style="margin-top:14px" id="recipe-mine">
         <div id="recipe-list"></div>
       </div>
-      <div class="foot-note">레시피는 이 기기에만 저장됩니다. 백업은 설정에서 할 수 있어요.</div>
+      <div class="section" style="margin-top:14px" id="recipe-dining" hidden>
+        <div id="dining-list"></div>
+      </div>
+      <div class="foot-note">레시피와 외식 메뉴는 이 기기에만 저장됩니다. 백업은 설정에서 할 수 있어요.</div>
     </section>
 
     <!-- 설정 -->
