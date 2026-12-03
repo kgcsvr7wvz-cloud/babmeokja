@@ -1,6 +1,6 @@
 /* 밥먹자 — offline shell.
    index.html / app.js / data.js 를 고치면 CACHE 이름의 버전을 올려 주세요. */
-const CACHE = 'babmeokja-v4';
+const CACHE = 'babmeokja-v5';
 const SHELL = [
   './',
   './index.html',

@@ -429,6 +429,24 @@ ul,ol{margin:0;padding:0;list-style:none}
 .recipe .tag--vegan{background:#E9F5EC;color:#2F6B43}
 .recipe .tip-line{margin-top:9px;font-size:11.5px;color:var(--ink-soft);line-height:1.6;background:#FBFAFE;border:1px solid var(--line-soft);border-radius:10px;padding:8px 10px;word-break:keep-all}
 .recipe .tip-line b{font-weight:700;color:var(--violet-dk);margin-right:5px}
+/* 외식 메뉴 사진 · 영양성분 자동 채우기 */
+.dining-photo{margin:-15px -16px 13px;overflow:hidden;background:#F2EEF9;aspect-ratio:16/10;border-radius:19px 19px 0 0}
+.recipe.dining.has-photo{overflow:hidden}
+.dining-photo img{display:block;width:100%;height:100%;object-fit:cover}
+.photo-pick{display:block;width:100%;appearance:none;border:1px dashed var(--line-strong);background:#FBFAFE;border-radius:13px;padding:14px 12px;text-align:center;color:var(--muted);font-size:12px;font-weight:600;line-height:1.5}
+.photo-pick span{display:block;margin-top:3px;font-size:10.5px;font-weight:400;color:var(--muted-2);line-height:1.5}
+.photo-pick svg{vertical-align:-3px;margin-right:4px;color:var(--violet)}
+.photo-pick.has-photo{border-style:solid;padding:0;overflow:hidden;background:var(--paper)}
+.photo-pick.has-photo img{display:block;width:100%;height:150px;object-fit:cover}
+.photo-acts{display:flex;gap:7px;padding:9px 10px;background:#FBFAFE;border-top:1px solid var(--line-soft)}
+.photo-acts .btn{flex:1 1 0}
+.nutri-head{display:flex;align-items:center;gap:8px}
+.nutri-head .lb{font-size:11px;font-weight:700;color:var(--muted)}
+.nutri-head .btn{margin-left:auto;flex:0 0 auto}
+.match-note{margin-top:9px;font-size:11px;line-height:1.55;border-radius:9px;padding:7px 10px;background:var(--violet-lt);color:var(--violet-dk);font-weight:600;word-break:keep-all}
+.match-note.is-miss{background:var(--amber-lt);color:#8A5E11}
+.import-notice{display:flex;gap:7px;margin-bottom:13px;font-size:11.5px;line-height:1.6;font-weight:600;color:var(--violet-dk);background:var(--violet-lt);border:1px solid #DCD1F3;border-radius:12px;padding:10px 12px;word-break:keep-all}
+.import-notice svg{flex:0 0 auto;margin-top:1px}
 .check-row{display:flex;align-items:flex-start;gap:10px;margin-top:12px;font-size:12.5px;font-weight:600;color:var(--ink-soft);line-height:1.45}
 .check-row input{width:19px;height:19px;margin:1px 0 0;accent-color:var(--violet);flex:0 0 auto}
 .check-row .sub{display:block;font-size:10.5px;font-weight:400;color:var(--muted-2);margin-top:1px}

@@ -11,7 +11,7 @@
   const PATTERNS = DATA.patterns;
 
   const STORE_KEY = 'harugyunhyung.state.v1';
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
   const NUTS = ['kcal', 'carb', 'protein', 'fat', 'sugar', 'sodium', 'fiber', 'calcium', 'iron', 'vitc'];
   const MEALS = [
     { key: 'breakfast', label: '아침', en: 'breakfast' },
@@ -33,6 +33,10 @@
   const GOAL_LABEL = { lose: '체지방 감량', gain: '근력 증가·린매스업', maintain: '체중 유지' };
   const RECIPE_TAGS = ['아침', '점심', '저녁', '간식', '간편식', '고단백', '저염', '저탄수', '고섬유', '채식'];
   const DINING_CATEGORIES = ['한식', '일식', '중식', '양식', '샐러드', '포케', '분식', '아시안', '카페', '기타'];
+  /* 외식 메뉴 폼 입력 → 영양 키 */
+  const DM_INPUT = { 'dm-kcal': 'kcal', 'dm-prot': 'protein', 'dm-carb': 'carb', 'dm-fat': 'fat', 'dm-sugar': 'sugar', 'dm-sodium': 'sodium', 'dm-fiber': 'fiber' };
+  /* 사진은 localStorage를 지키려고 JPEG data URL 90,000자(약 67KB) 이하로 줄입니다. */
+  const MAX_PHOTO_CHARS = 90000;
   const DEFAULT_TARGETS = { kcal: 1800, carb: 225, protein: 70, fat: 50, sugar: 45, sodium: 2000, fiber: 20, calcium: 700, iron: 12, vitc: 100 };
   const WORKOUT_PRESETS = [
     { name: '걷기', kind: 'cardio', met: 3.5 },
@@ -1597,7 +1601,8 @@
       el.innerHTML = `<div class="card"><p class="empty">조건에 맞는 메뉴가 없어요. 검색어나 카테고리를 바꿔 보세요.</p></div>`;
       return;
     }
-    el.innerHTML = list.map(m => `<article class="recipe dining">
+    el.innerHTML = list.map(m => `<article class="recipe dining${m.photo ? ' has-photo' : ''}">
+      ${m.photo ? `<div class="dining-photo"><img src="${esc(m.photo)}" alt="${esc(m.name)} 사진" loading="lazy" decoding="async"></div>` : ''}
       <div class="recipe-top">
         <h3>${esc(m.name)}${m.brand ? `<span class="brand">${esc(m.brand)}</span>` : ''}</h3>
         <span class="kcal">${headNut(m)}</span>
@@ -1614,6 +1619,271 @@
         <button class="btn btn--ghost" type="button" data-act="dining-del" data-id="${m.id}" aria-label="삭제">삭제</button>
       </div>
     </article>`).join('');
+  }
+
+  /* ------------------------------------------------------- 외식 메뉴: 메뉴명으로 성분 찾기 */
+  const MENU_STOP = ['세트', '정식', '백반', '한상', '단품', '곱빼기', '라지', '미니', '추가', '반반', '메뉴', '배달', '포장'];
+  function menuTokens(raw) {
+    return String(raw || '').split(/[\s,·/()\[\]+&~]+/).map(t => norm(t))
+      .filter(t => t.length >= 2 && MENU_STOP.indexOf(t) < 0);
+  }
+  /* 메뉴명 → data.js 음식 한 개. 이름 > 별칭 > 앞부분 > 포함 > 낱말 순으로 점수를 매깁니다. */
+  function foodByMenuName(raw) {
+    const q = norm(raw);
+    if (q.length < 2) return null;
+    const tokens = menuTokens(raw);
+    let best = null;
+    const keep = (f, score) => {
+      if (!best || score > best.score || (score === best.score && f.name.length < best.food.name.length)) best = { food: f, score };
+    };
+    FOODS.forEach(f => {
+      const name = norm(f.name);
+      const aliases = (f.aliases || []).map(norm).filter(a => a.length >= 2);
+      let score = 0;
+      if (name === q) score = 100;
+      else if (aliases.some(a => a === q)) score = 94;
+      else if (name.indexOf(q) === 0 || q.indexOf(name) === 0) score = 82;
+      else if (q.indexOf(name) >= 0) score = 78;
+      else if (name.indexOf(q) >= 0) score = 70;
+      else if (aliases.some(a => a.indexOf(q) >= 0 || q.indexOf(a) >= 0)) score = 62;
+      if (!score && tokens.length) {
+        let hit = 0;
+        tokens.forEach(tok => {
+          if (name === tok || aliases.some(a => a === tok)) hit += 26;
+          else if (name.indexOf(tok) >= 0 || aliases.some(a => a.indexOf(tok) >= 0)) hit += 16;
+        });
+        score = Math.min(hit, 58);
+      }
+      if (score) keep(f, score);
+    });
+    return best && best.score >= 40 ? best : null;
+  }
+  let diningAutoTimer = null;
+  function scheduleDiningAutoFill() {
+    clearTimeout(diningAutoTimer);
+    diningAutoTimer = setTimeout(() => { applyDiningAutoFill(false); }, 550);
+  }
+  function updateDiningMatchNote() {
+    const note = $('#dm-match-note');
+    if (!note) return;
+    note.hidden = false;
+    if (sheet.matchName) {
+      note.className = 'match-note';
+      note.textContent = `‘${sheet.matchName}’${sheet.matchUnit ? ' ' + sheet.matchUnit : ''} 기준으로 채웠어요. 실제 음식과 다르면 고쳐 주세요.`;
+    } else {
+      note.className = 'match-note is-miss';
+      note.textContent = '비슷한 메뉴를 찾지 못했어요. 대략만 넣어도 돼요.';
+    }
+  }
+  /* force=true는 버튼을 눌렀을 때(전부 덮어쓰기), false는 입력 중(빈 칸·자동 채운 칸만). */
+  function applyDiningAutoFill(force) {
+    if (!sheet || sheet.type !== 'dining') return;
+    const nameEl = $('#dm-name');
+    const name = String(nameEl ? nameEl.value : sheet.name || '').trim();
+    if (nameEl) sheet.name = name;
+    const hit = name ? foodByMenuName(name) : null;
+    if (!hit) {
+      sheet.matchName = null;
+      sheet.matchUnit = '';
+      sheet.matchTried = true;
+      updateDiningMatchNote();
+      if (force) toast(name ? '비슷한 메뉴를 찾지 못했어요. 대략만 넣어 주세요' : '메뉴명을 먼저 적어 주세요');
+      return;
+    }
+    const f = hit.food;
+    sheet.autoFill = sheet.autoFill || {};
+    NUT_BADGE.forEach(([key]) => {
+      const el = $('#dm-' + ({ kcal: 'kcal', protein: 'prot', carb: 'carb', fat: 'fat', sugar: 'sugar', sodium: 'sodium', fiber: 'fiber' })[key]);
+      if (!el) return;
+      const empty = !String(el.value || '').trim();
+      if (!force && !empty && !sheet.autoFill[key]) return;
+      const v = Number(f[key]) || 0;
+      el.value = v ? String(r1(v)) : '';
+      sheet[key] = el.value;
+      sheet.autoFill[key] = true;
+    });
+    sheet.matchName = f.name;
+    sheet.matchUnit = f.unit;
+    sheet.matchTried = true;
+    updateDiningMatchNote();
+    if (force) toast(`‘${f.name}’ 기준으로 채웠어요`);
+  }
+
+  /* ------------------------------------------------------- 외식 메뉴 사진 (압축 저장) */
+  function drawJpeg(img, maxSide, quality) {
+    const w0 = img.naturalWidth || img.width || 1;
+    const h0 = img.naturalHeight || img.height || 1;
+    const scale = Math.min(1, maxSide / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * scale));
+    const h = Math.max(1, Math.round(h0 * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const c2d = canvas.getContext('2d');
+    c2d.fillStyle = '#FFFFFF';
+    c2d.fillRect(0, 0, w, h);
+    c2d.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', quality);
+  }
+  /* 화면 밖 canvas에서 최대 480px · JPEG 0.72부터, 용량이 크면 한 단계씩 더 줄입니다. */
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('read'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('decode'));
+        img.onload = () => {
+          const steps = [[480, 0.72], [480, 0.6], [420, 0.55], [360, 0.5], [300, 0.45]];
+          let out = '';
+          for (let i = 0; i < steps.length; i++) {
+            out = drawJpeg(img, steps[i][0], steps[i][1]);
+            if (out.length <= MAX_PHOTO_CHARS) break;
+          }
+          resolve(out);
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* ------------------------------------------------------- 사진 분석 결과 링크 (#import-...) */
+  const IMPORT_KEYS = {
+    kcal: ['kcal', 'calories', '칼로리'],
+    protein: ['protein', '단백질'],
+    carb: ['carbs', 'carb', '탄수화물', '탄수'],
+    fat: ['fat', '지방'],
+    sugar: ['sugar', '당류', '당'],
+    sodium: ['sodium', '나트륨'],
+    fiber: ['fiber', '식이섬유']
+  };
+  function numLoose(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    const m = String(v == null ? '' : v).replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+    return m ? Number(m[0]) : null;
+  }
+  function pickNum(o, keys) {
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (o[k] == null || o[k] === '') continue;
+      const v = numLoose(o[k]);
+      if (v != null) return v;
+    }
+    return null;
+  }
+  function utf8FromB64(str) {
+    let b = String(str).replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '');
+    while (b.length % 4) b += '=';
+    const bin = atob(b);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    if (typeof TextDecoder === 'function') return new TextDecoder('utf-8').decode(bytes);
+    return decodeURIComponent(escape(bin));
+  }
+  /* base64url(UTF-8 JSON) → encodeURIComponent(JSON) → 생 JSON 순으로 시도합니다. */
+  function decodeImportPayload(raw) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return null;
+    const tries = [];
+    if (/^[A-Za-z0-9\-_+/=]+$/.test(s)) tries.push(() => JSON.parse(utf8FromB64(s)));
+    tries.push(() => JSON.parse(decodeURIComponent(s)));
+    tries.push(() => JSON.parse(s));
+    for (let i = 0; i < tries.length; i++) {
+      try {
+        const o = tries[i]();
+        if (o && typeof o === 'object' && !Array.isArray(o)) return o;
+      } catch (e) { /* 다음 형식 시도 */ }
+    }
+    return null;
+  }
+  function diningCategoryOf(v) {
+    const s = String(v == null ? '' : v).trim();
+    if (!s) return '';
+    const exact = DINING_CATEGORIES.find(c => c === s);
+    if (exact) return exact;
+    const alias = {
+      korean: '한식', japanese: '일식', chinese: '중식', western: '양식', salad: '샐러드',
+      poke: '포케', snack: '분식', asian: '아시안', cafe: '카페', etc: '기타',
+      '한식당': '한식', '일식당': '일식', '중식당': '중식', '양식당': '양식', '분식집': '분식', '샐러드집': '샐러드'
+    };
+    return alias[String(v).trim().toLowerCase()] || '';
+  }
+  function importFields(o) {
+    const out = {
+      name: String(o.name || o.menu || o.title || '').trim(),
+      nut: {}
+    };
+    const place = o.place || o.brand || o.restaurant || o.store || '';
+    if (place) out.brand = String(place).trim();
+    const cat = diningCategoryOf(o.category);
+    if (cat) out.category = cat;
+    if (typeof o.vegan === 'boolean') out.vegan = o.vegan;
+    else if (typeof o.vegan === 'string') out.vegan = /^(true|y|yes|1|비건|vegan)$/i.test(o.vegan.trim());
+    const note = o.note || o.tip || o.memo || '';
+    if (note) out.tip = String(note).trim();
+    Object.keys(IMPORT_KEYS).forEach(k => {
+      const v = pickNum(o, IMPORT_KEYS[k]);
+      if (v != null && v >= 0) { out[k] = r1(v); out.nut[k] = r1(v); }
+    });
+    const slot = String(o.meal || o.slot || '').trim();
+    if (SLOT_KEY[slot]) out.mealKey = SLOT_KEY[slot];
+    return out;
+  }
+  function clearImportHash() {
+    try { history.replaceState(null, '', location.pathname + location.search); }
+    catch (e) { location.hash = ''; }
+  }
+  function guessSlot() {
+    const h = new Date().getHours();
+    if (h < 10) return 'breakfast';
+    if (h < 15) return 'lunch';
+    if (h < 21) return 'dinner';
+    return 'snack';
+  }
+  function applyImportDining(fields) {
+    ui.recipeTab = 'dining';
+    applyView('recipes');
+    openDiningSheet(null);
+    Object.assign(sheet, {
+      name: fields.name,
+      brand: fields.brand || '',
+      category: fields.category || '기타',
+      vegan: !!fields.vegan,
+      kcal: fields.kcal != null ? fields.kcal : '',
+      protein: fields.protein != null ? fields.protein : '',
+      carb: fields.carb != null ? fields.carb : '',
+      fat: fields.fat != null ? fields.fat : '',
+      sugar: fields.sugar != null ? fields.sugar : '',
+      sodium: fields.sodium != null ? fields.sodium : '',
+      fiber: fields.fiber != null ? fields.fiber : '',
+      tip: fields.tip || '',
+      importNotice: true, photo: null,
+      matchName: null, matchUnit: '', matchTried: false, autoFill: {}
+    });
+    renderSheet();
+  }
+  function applyImportMeal(fields) {
+    ui.date = todayISO();
+    applyView('today');
+    openSheet('mealimport', {
+      name: fields.name,
+      nut: fields.nut,
+      meal: fields.mealKey || guessSlot()
+    });
+  }
+  function readImportHash() {
+    const raw = location.hash || '';
+    const m = raw.match(/^#?import-(dining|meal)=(.+)$/);
+    if (!m) return false;
+    const kind = m[1];
+    const payload = decodeImportPayload(m[2]);
+    clearImportHash();
+    if (!payload) { toast('링크에 담긴 내용을 읽지 못했어요'); return true; }
+    const fields = importFields(payload);
+    if (!fields.name) { toast('메뉴 이름이 없어 채우지 못했어요'); return true; }
+    if (kind === 'dining') applyImportDining(fields);
+    else applyImportMeal(fields);
+    return true;
   }
 
   /* ------------------------------------------------------------------ render: settings */
@@ -1755,6 +2025,7 @@
 
   /* ------------------------------------------------------------------ sheet shell */
   function openSheet(type, data) {
+    clearTimeout(diningAutoTimer);
     sheet = Object.assign({ type }, data || {});
     if (type === 'food') {
       sheet.custom = sheet.custom || { name: '', kcal: '', carb: '', protein: '', fat: '', sugar: '', sodium: '', fiber: '', calcium: '', iron: '', vitc: '' };
@@ -1770,6 +2041,7 @@
     if (focusEl) setTimeout(() => { try { focusEl.focus({ preventScroll: true }); } catch (e) {} }, 60);
   }
   function closeSheet() {
+    clearTimeout(diningAutoTimer);
     sheet = null;
     $('#sheet-layer').innerHTML = '';
     $('#sheet-layer').hidden = true;
@@ -1797,6 +2069,7 @@
     else if (sheet.type === 'workout') html = sheetWorkout();
     else if (sheet.type === 'recipe') html = sheetRecipe();
     else if (sheet.type === 'dining') html = sheetDining();
+    else if (sheet.type === 'mealimport') html = sheetMealImport();
     else if (sheet.type === 'mealpick') html = sheetMealPick();
     else if (sheet.type === 'pref') html = sheetPref();
     else if (sheet.type === 'confirm') html = sheetConfirm();
@@ -2110,14 +2383,35 @@
       sugar: m.sugar != null ? m.sugar : '',
       sodium: m.sodium != null ? m.sodium : '',
       fiber: m.fiber != null ? m.fiber : '',
-      tip: m.tip || ''
+      tip: m.tip || '',
+      photo: m.photo || null,
+      importNotice: false,
+      matchName: null, matchUnit: '', matchTried: false, autoFill: {}
     });
   }
   function sheetDining() {
     const s = sheet;
+    const matchNote = s.matchName
+      ? `<div class="match-note" id="dm-match-note">‘${esc(s.matchName)}’${s.matchUnit ? ` ${esc(s.matchUnit)}` : ''} 기준으로 채웠어요. 실제 음식과 다르면 고쳐 주세요.</div>`
+      : `<div class="match-note is-miss" id="dm-match-note"${s.matchTried ? '' : ' hidden'}>비슷한 메뉴를 찾지 못했어요. 대략만 넣어도 돼요.</div>`;
     return sheetHTML(s.editId ? '외식 메뉴 수정' : '새 외식 메뉴',
-      `<label class="field"><span class="lb">메뉴명</span>
-        <input class="input" id="dm-name" type="text" maxlength="60" placeholder="예: 닭가슴살 포케" value="${esc(s.name)}"></label>
+      `${s.importNotice ? `<div class="import-notice"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3.6 4.6 7v5.2c0 4.4 3.1 7.9 7.4 8.9 4.3-1 7.4-4.5 7.4-8.9V7L12 3.6Z" stroke="currentColor" stroke-width="1.6"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        사진 분석 결과를 채워 뒀어요. 확인 후 저장을 누르세요</div>` : ''}
+      <label class="field"><span class="lb">메뉴명</span>
+        <input class="input" id="dm-name" type="text" maxlength="60" placeholder="예: 닭가슴살 포케" value="${esc(s.name)}" autocomplete="off"></label>
+      <div class="field" style="margin-top:12px"><span class="lb">음식 사진 (선택)</span>
+        <input class="sr-only" id="dm-photo-input" type="file" accept="image/*" aria-label="음식 사진 선택">
+        ${s.photo
+          ? `<div class="photo-pick has-photo"><img src="${esc(s.photo)}" alt="음식 사진 미리보기">
+              <div class="photo-acts">
+                <button class="btn btn--sm" type="button" data-act="dining-photo-pick">사진 바꾸기</button>
+                <button class="btn btn--sm btn--danger" type="button" data-act="dining-photo-remove">지우기</button>
+              </div></div>`
+          : `<button class="photo-pick" type="button" data-act="dining-photo-pick">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><rect x="3.4" y="5.4" width="17.2" height="13.2" rx="3" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="10.4" r="1.6" stroke="currentColor" stroke-width="1.5"/><path d="m4.6 16.6 4.3-3.6 3.1 2.5 2.9-2.3 4.5 3.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>사진 추가
+              <span>메뉴판이나 접시 사진을 넣어 두면 목록에서 한눈에 보여요</span>
+            </button>`}
+      </div>
       <label class="field" style="margin-top:11px"><span class="lb">식당 · 브랜드 (선택)</span>
         <input class="input" id="dm-brand" type="text" maxlength="40" placeholder="예: 포케올데이" value="${esc(s.brand)}"></label>
       <div class="field" style="margin-top:12px"><span class="lb">카테고리</span>
@@ -2127,7 +2421,9 @@
       </div>
       <label class="check-row"><input type="checkbox" id="dm-vegan" ${s.vegan ? 'checked' : ''}>
         <span>비건 메뉴예요<span class="sub">고기·생선·달걀·유제품 없이 주문할 수 있어요</span></span></label>
-      <div class="field" style="margin-top:14px"><span class="lb">영양성분 (1인분, 선택)</span>
+      <div class="field" style="margin-top:14px">
+        <div class="nutri-head"><span class="lb">영양성분 (1인분, 선택)</span>
+          <button class="btn btn--sm btn--soft" type="button" data-act="dining-autofill">성분 자동 채우기</button></div>
         <div class="nutri-grid">
           <label class="field"><span class="lb">칼로리 (kcal)</span><input class="input" id="dm-kcal" type="number" min="0" step="1" inputmode="numeric" value="${s.kcal}" placeholder="—"></label>
           <label class="field"><span class="lb">단백질 (g)</span><input class="input" id="dm-prot" type="number" min="0" step="0.1" inputmode="decimal" value="${s.protein}" placeholder="—"></label>
@@ -2137,13 +2433,62 @@
           <label class="field"><span class="lb">나트륨 (mg)</span><input class="input" id="dm-sodium" type="number" min="0" step="1" inputmode="numeric" value="${s.sodium}" placeholder="—"></label>
           <label class="field"><span class="lb">식이섬유 (g)</span><input class="input" id="dm-fiber" type="number" min="0" step="0.1" inputmode="decimal" value="${s.fiber}" placeholder="—"></label>
         </div>
-        <span class="hint">메뉴판·앱에 적힌 값을 몰라도 됩니다. 대략만 넣어도 기록될 때 합계에 반영돼요.</span>
+        ${matchNote}
+        <span class="hint">메뉴명을 적으면 비슷한 음식의 1인분 영양값으로 채워 드려요. 모르면 대략만 넣어도 됩니다.</span>
       </div>
       <label class="field" style="margin-top:13px"><span class="lb">메모 · 주문 팁 (선택)</span>
         <textarea class="textarea" id="dm-tip" maxlength="300" placeholder="예: 소스는 반만, 현미밥으로 변경">${esc(s.tip)}</textarea></label>
       <p class="sheet-note">저장한 메뉴는 ‘오늘 식단에 추가’로 아침·점심·저녁·간식 어디에든 담을 수 있어요.</p>`,
       `<div class="btn-row"><button class="btn" type="button" data-act="sheet-close">취소</button>
         <button class="btn btn--primary" type="button" data-act="dining-save">저장</button></div>`);
+  }
+
+  /* ---------------- meal import (사진 분석 결과 → 오늘 끼니) ---------------- */
+  function sheetMealImport() {
+    const s = sheet;
+    const nut = s.nut || {};
+    const slot = s.meal || 'lunch';
+    const main = [
+      nut.kcal != null ? `${fK(nut.kcal)}kcal` : '',
+      nut.protein != null ? `단백질 ${f1(nut.protein)}g` : '',
+      nut.carb != null ? `탄수화물 ${f1(nut.carb)}g` : '',
+      nut.fat != null ? `지방 ${f1(nut.fat)}g` : ''
+    ].filter(Boolean).join(' · ');
+    const extra = [
+      nut.sugar != null ? `<span>당류 <b>${f1(nut.sugar)}g</b></span>` : '',
+      nut.sodium != null ? `<span>나트륨 <b>${fK(nut.sodium)}mg</b></span>` : '',
+      nut.fiber != null ? `<span>식이섬유 <b>${f1(nut.fiber)}g</b></span>` : ''
+    ].filter(Boolean).join('');
+    return sheetHTML('사진 속 한 끼 기록하기',
+      `<div class="import-notice"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3.6 4.6 7v5.2c0 4.4 3.1 7.9 7.4 8.9 4.3-1 7.4-4.5 7.4-8.9V7L12 3.6Z" stroke="currentColor" stroke-width="1.6"/><path d="m8.8 12.2 2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        사진 분석 결과예요. 끼니만 고르면 바로 기록돼요.</div>
+      <div class="card" style="margin:0">
+        <div class="card-title">${esc(s.name)}</div>
+        <p style="margin-top:6px;font-size:12.5px;font-weight:600;color:var(--ink-soft)">${main || '영양성분이 없어 0kcal로 기록돼요'}</p>
+        ${extra ? `<div class="added-preview">${extra}</div>` : ''}
+      </div>
+      <div class="field" style="margin-top:14px"><span class="lb">어느 끼니에 기록할까요?</span>
+        <div class="chips inset" id="mealimport-slots" style="flex-wrap:wrap;overflow:visible;margin-top:6px">
+          ${MEALS.map(m => `<button class="chip ${slot === m.key ? 'is-on' : ''}" type="button" data-act="mealimport-slot" data-meal="${m.key}">${m.label}</button>`).join('')}
+        </div>
+      </div>
+      <p class="sheet-note">오늘(${mdWeek(todayISO())}) 기록에 담깁니다. 숫자가 실제와 다르면 ‘직접 입력으로 고치기’에서 바꿀 수 있어요.</p>`,
+      `<div class="btn-row"><button class="btn" type="button" data-act="mealimport-edit">직접 입력으로 고치기</button>
+        <button class="btn btn--primary" type="button" data-act="mealimport-save">${MEAL_LABEL[slot]}에 기록</button></div>`);
+  }
+  function saveMealImport() {
+    if (!sheet || sheet.type !== 'mealimport') return;
+    const name = String(sheet.name || '').trim();
+    if (!name) { toast('음식 이름이 없어 기록하지 못했어요'); return; }
+    const nut = {};
+    NUTS.forEach(k => nut[k] = Number(sheet.nut && sheet.nut[k]) || 0);
+    const mealKey = MEAL_LABEL[sheet.meal] ? sheet.meal : guessSlot();
+    const label = MEAL_LABEL[mealKey];
+    addItems(todayISO(), mealKey, [makeItem(name, 1, nut)]);
+    ui.date = todayISO();
+    closeSheet();
+    applyView('today');
+    toast(`${name}${josa(name, '을', '를')} ${label}에 기록했어요`);
   }
 
   /* ---------------- meal pick ---------------- */
@@ -2414,6 +2759,25 @@
         break;
       }
       case 'dining-save': saveDining(); break;
+      case 'dining-autofill': readDiningForm(); applyDiningAutoFill(true); break;
+      case 'dining-photo-pick': { const pf = $('#dm-photo-input'); if (pf) pf.click(); break; }
+      case 'dining-photo-remove':
+        readDiningForm();
+        sheet.photo = null;
+        renderSheet();
+        toast('사진을 지웠어요');
+        break;
+      case 'mealimport-slot': sheet.meal = d.meal; renderSheet(); break;
+      case 'mealimport-save': saveMealImport(); break;
+      case 'mealimport-edit': {
+        const s = sheet;
+        const custom = { name: s.name || '', kcal: '', carb: '', protein: '', fat: '', sugar: '', sodium: '', fiber: '', calcium: '', iron: '', vitc: '' };
+        Object.keys(custom).forEach(k => {
+          if (k !== 'name' && s.nut && s.nut[k] != null) custom[k] = String(s.nut[k]);
+        });
+        openSheet('food', { date: todayISO(), meal: s.meal || guessSlot(), tab: 'custom', step: 'custom', q: '', picked: null, portion: 1, custom });
+        break;
+      }
       case 'dining-add': openMealPick(d.id, 'dining'); break;
       case 'dining-del': {
         const m = S.eatingOutMenus.find(x => x.id === d.id);
@@ -2709,6 +3073,7 @@
       sodium: num('#dm-sodium') || null,
       fiber: num('#dm-fiber') || null,
       tip: ($('#dm-tip').value || '').trim(),
+      photo: sheet.photo || null,
       updatedAt: new Date().toISOString()
     };
     if (sheet.editId) {
@@ -2907,6 +3272,13 @@
     } else if (e.target.id === 'dining-q') {
       ui.diningQ = e.target.value;
       renderDiningList();
+    } else if (e.target.id === 'dm-name' && sheet && sheet.type === 'dining') {
+      sheet.name = e.target.value;
+      scheduleDiningAutoFill();
+    } else if (sheet && sheet.type === 'dining' && DM_INPUT[e.target.id]) {
+      const k = DM_INPUT[e.target.id];
+      sheet[k] = e.target.value;
+      if (sheet.autoFill) sheet.autoFill[k] = false;
     } else if (e.target.id === 'portion-custom' && sheet && sheet.type === 'food') {
       const v = Number(e.target.value);
       if (v > 0) { sheet.portion = clamp(r1(v), 0.1, 10); }
@@ -2916,7 +3288,24 @@
     }
   });
 
-  document.addEventListener('change', e => {
+  document.addEventListener('change', async e => {
+    if (e.target.id === 'dm-photo-input') {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file || !sheet || sheet.type !== 'dining') return;
+      if (!/^image\//.test(file.type || '')) { toast('이미지 파일만 넣을 수 있어요'); return; }
+      readDiningForm();
+      try {
+        const url = await compressImage(file);
+        if (!sheet || sheet.type !== 'dining') return;
+        sheet.photo = url;
+        renderSheet();
+        toast('사진을 넣었어요');
+      } catch (err) {
+        toast('사진을 읽지 못했어요');
+      }
+      return;
+    }
     if (e.target.id === 'portion-custom' && sheet && sheet.type === 'food') {
       const v = Number(e.target.value);
       if (v > 0) { sheet.portion = clamp(r1(v), 0.1, 10); renderSheet(); }
@@ -2958,6 +3347,10 @@
 
   /* boot */
   renderAll();
+  readImportHash();
+  window.addEventListener('hashchange', () => {
+    if (/import-(dining|meal)=/.test(location.hash || '')) readImportHash();
+  });
 
   /* PWA: 오프라인 셸 등록 (http/https 에서만 동작) */
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
@@ -2975,6 +3368,9 @@
     week: (d) => weekSummary(d || ui.calSel),
     rec: () => buildRecommendations(ui.date),
     selectDate: d => { ui.date = d; renderToday(); },
-    view: v => applyView(v)
+    view: v => applyView(v),
+    menuMatch: name => { const hit = foodByMenuName(name); return hit ? { name: hit.food.name, id: hit.food.id, score: hit.score } : null; },
+    decodeImport: str => decodeImportPayload(str),
+    importHash: () => readImportHash()
   };
 })();
